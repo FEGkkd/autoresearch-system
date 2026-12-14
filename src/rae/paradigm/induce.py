@@ -99,6 +99,23 @@ def make_label(sig: dict) -> str:
     return " × ".join(parts) if parts else "unlabelled"
 
 
+def _absorb_singleton_families(fam: np.ndarray, centroids: np.ndarray) -> np.ndarray:
+    """Average linkage leaves outlier paradigms as one-member families that just repeat the paradigm.
+    Attach each of them to the family whose centroid is closest (cosine), keeping at least two families."""
+    fam = fam.copy()
+    while True:
+        sizes = Counter(fam.tolist())
+        singles = [f for f, n in sizes.items() if n == 1]
+        if not singles or len(sizes) <= 2:
+            return fam
+        f = singles[0]
+        i = int(np.where(fam == f)[0][0])
+        others = [g for g in sizes if g != f and sizes[g] > 1] or [g for g in sizes if g != f]
+        cn = centroids / np.maximum(1e-12, np.linalg.norm(centroids, axis=1, keepdims=True))
+        fc = {g: cn[fam == g].mean(axis=0) for g in others}
+        fam[i] = max(others, key=lambda g: float(cn[i] @ fc[g]))
+
+
 def induce_paradigms(s: Session, snapshot_id: int, view: CorpusView, target_count: int = 40,
                      families: int | None = None) -> dict:
     s.execute(delete(Paradigm).where(Paradigm.snapshot_id == snapshot_id))
@@ -122,6 +139,7 @@ def induce_paradigms(s: Session, snapshot_id: int, view: CorpusView, target_coun
     nf = min(nf, len(centroids))
     fam = (AgglomerativeClustering(n_clusters=nf, linkage="average", metric="cosine").fit_predict(centroids)
            if len(centroids) > nf > 1 else np.zeros(len(centroids), dtype=int))
+    fam = _absorb_singleton_families(fam, centroids)
     fam_rows: dict[int, Paradigm] = {}
     for f in sorted(set(fam)):
         members = [pids[i] for i in range(len(pids)) if fam[labels[i]] == f]

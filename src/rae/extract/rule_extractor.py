@@ -8,7 +8,15 @@ from __future__ import annotations
 import re
 
 from rae.core.text import STOPWORDS, candidate_phrases, canonical_key, singularize, split_sentences
-from rae.extract.lexicon import GENERIC, HEADS, SIM_MARKERS, is_generic
+from rae.extract.lexicon import (
+    BLOCKED_KEYS,
+    GENERIC,
+    HEADS,
+    NAMED_TYPES,
+    NON_ML_LOSS,
+    SIM_MARKERS,
+    is_generic,
+)
 from rae.extract.schema import ExtractedElement, PaperText
 
 CUES: dict[str, re.Pattern[str]] = {
@@ -67,6 +75,8 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
     head = toks[-1]
     head_raw = phrase.lower().split()[-1]
     matches = [t for t in TYPE_PRIORITY if head in HEADS[t] or head_raw in HEADS[t]]
+    if head == "loss" and len(toks) > 1 and toks[-2] in NON_ML_LOSS:
+        matches = [t for t in matches if t != "method"]
     if not matches:
         # modifiers can identify objects, e.g. "dexterous hand" head=hand handled above; "humanoid" alone
         return None
@@ -78,7 +88,7 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
 
 class RuleExtractor:
     name = "rule"
-    version = "1.1"
+    version = "1.2"
 
     def __init__(self, max_fulltext_chars: int = 20000) -> None:
         self.max_fulltext_chars = max_fulltext_chars
@@ -103,6 +113,14 @@ class RuleExtractor:
             seen.add(key)
             out.append(el)
 
+        lower_words = set(re.findall(r"\b[a-z][a-z\-]+\b", " ".join(fields.values())))
+
+        def shouted(nm: str) -> bool:
+            """An all-caps word that the same paper also writes in lower case is emphasis, not a name."""
+            w = nm.lower()
+            return w in lower_words or (w.endswith("s") and w[:-1] in lower_words) or (
+                fields["title"].isupper() and len(nm) > 4)
+
         tag = TAG.match(fields["title"])
         ts = tag.end() if tag else 0  # skip leading tags such as "[DEMO]" (offsets stay exact)
         for fname, text in fields.items():
@@ -115,9 +133,12 @@ class RuleExtractor:
                 # 1) typed noun phrases by head noun
                 for _ps, _pe, ph in candidate_phrases(sent):
                     key = canonical_key(ph)
-                    if not key or key in GENERIC or len(key) < 3 or is_generic(key.split()):
+                    if not key or key in GENERIC or key in BLOCKED_KEYS or len(key) < 3 or is_generic(key.split()):
                         continue
                     t = head_type(ph, stypes)
+                    if any(w in NAMED_TYPES for w in key.split()):
+                        named = [NAMED_TYPES[w] for w in key.split() if w in NAMED_TYPES]
+                        t = named[0] if t == "method" else t
                     if t is None:
                         continue
                     if t == "dataset" and key.split()[-1] in ("environment", "environments") and not (
@@ -136,9 +157,11 @@ class RuleExtractor:
                             hint = canonical_key(acronyms[nm])
                             t = head_type(acronyms[nm], stypes) or "method"
                         else:
-                            hint, t = None, "method"
-                        if len(nm) < 2 or nm.lower() in GENERIC or nm in NAME_STOP:
+                            hint, t = None, NAMED_TYPES.get(nm.lower(), "method")
+                        if len(nm) < 2 or nm.lower() in GENERIC or nm in NAME_STOP or t is None:
                             continue
+                        if nm.isupper() and nm not in acronyms and shouted(nm):
+                            continue  # "DEXTERITY", "MOTOR": an emphasised English word, not a name
                         add(ExtractedElement(t, nm, sent, fname, s_start, s_end, base_conf + 0.1, canonical_hint=hint))
                 elif any(m.group(0) in acronyms for m in NAME.finditer(sent)):
                     for m in NAME.finditer(sent):

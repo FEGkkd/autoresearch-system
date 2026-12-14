@@ -104,7 +104,7 @@ def coverage(s: Session, domain_id: int, top_venues: int = 40) -> dict:
 
     from rae.db.models import DomainPaper, Paper, PaperExtraction, PaperSource
 
-    pids = select(DomainPaper.paper_id).where(DomainPaper.domain_id == domain_id)
+    pids = select(DomainPaper.paper_id).where(DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_(None))
     rows = s.execute(select(Paper.id, Paper.published_date, Paper.venue, Paper.abstract.is_not(None))
                      .where(Paper.id.in_(pids))).all()
     months = Counter(r[1].strftime("%Y-%m") for r in rows if r[1])
@@ -113,8 +113,11 @@ def coverage(s: Session, domain_id: int, top_venues: int = 40) -> dict:
     multi = s.execute(select(PaperSource.paper_id).where(PaperSource.paper_id.in_(pids))
                       .group_by(PaperSource.paper_id).having(func.count(func.distinct(PaperSource.source)) > 1)).all()
     extracted = s.scalar(select(func.count(func.distinct(PaperExtraction.paper_id))).where(PaperExtraction.paper_id.in_(pids)))
+    excluded = dict(s.execute(select(DomainPaper.excluded, func.count()).where(
+        DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_not(None)).group_by(DomainPaper.excluded)).all())
     return {
         "papers": len(rows),
+        "excluded_by_relevance_rule": excluded,
         "with_abstract": sum(1 for r in rows if r[3]),
         "extracted": extracted,
         "per_month": dict(sorted(months.items())),

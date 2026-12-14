@@ -120,16 +120,30 @@ def test_coverage_view(db):
 def test_relevance_rule_at_ingest_and_prune(db):
     from rae.ingest.service import Relevance, apply_relevance, set_relevance
 
-    r = Relevance(any=["dexterous", "multi-finger*"], context=["hand*", "grasp*", "manipulat*"], exclude=["HEMT"])
+    r = Relevance(any=["dexterous", "multi-finger*", "robotic hand"], context=["hand*", "grasp*", "manipulat*"],
+                  exclude=["HEMT"], strong=["dexterous"])
     assert r.ok("Dexterous in-hand manipulation", None)
-    assert not r.ok("Multi-finger GaN HEMT layout", "transistor with multi-finger gates")
-    assert not r.ok("Dexterity in surgery", "surgeon dexterity")  # no 'any' term on word boundary
-    assert not r.ok("Dexterous surgeon training", "blood loss")  # no context term
+    assert r.reason("Multi-finger GaN HEMT layout", "transistor with multi-finger gates") == "excluded"
+    assert r.reason("Dexterity in surgery", "surgeon dexterity") == "no_any"  # no 'any' term on word boundary
+    assert r.ok("PANDORA: diffusion policy learning for dexterous piano playing", None)  # strong term
+    assert r.reason("Multi-fingered gates", "a layout study") == "no_context"
+    assert r.ok("A robotic hand-wrist device", "for grasping")  # hyphen after a match is fine
     d = get_or_create_domain(db, "dex")
     ingest(db, d, FakeSource([rp(1, title="Dexterous hand control"), rp(2, title="Something unrelated")]), "q0")
     set_relevance(db, d, ["dexterous"], ["hand"])
     st = ingest(db, d, FakeSource([rp(3, title="Dexterous hand grasp"), rp(4, title="Stock prices")]), "q")
-    assert st.inserted == 1 and st.skipped_offtopic == 1
-    assert apply_relevance(db, d, dry_run=True) == {"checked": 3, "offtopic": 1, "kept": 2, "dry_run": True}
+    assert st.inserted == 2 and st.linked == 1 and st.skipped_offtopic == 1  # off-topic kept as an excluded link
+    res = apply_relevance(db, d, dry_run=True)
+    assert (res["checked"], res["offtopic"], res["kept"], res["newly_excluded"]) == (4, 2, 2, 1)
+
+    def active():
+        return db.scalar(select(func.count()).select_from(DomainPaper).where(
+            DomainPaper.domain_id == d.id, DomainPaper.excluded.is_(None)))
+
     apply_relevance(db, d)
-    assert db.scalar(select(func.count()).select_from(DomainPaper).where(DomainPaper.domain_id == d.id)) == 2
+    assert active() == 2
+    from rae.core.corpus import CorpusView
+
+    assert len(CorpusView.load(db, d.id).papers) == 2
+    set_relevance(db, d, ["dexterous", "stock"])  # loosen: the excluded paper comes back without a refetch
+    assert apply_relevance(db, d)["restored"] == 1 and active() == 3

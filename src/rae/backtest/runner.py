@@ -56,8 +56,11 @@ def evaluate(s: Session, snapshot_id: int, future: CorpusView, ks: tuple[int, ..
         "model": stratified_auc(score, y, np.log1p(pop)),
         **{d: stratified_auc(np.array([t.features.get(d, 0.0) for t in topics]), y, np.log1p(pop)) for d in DIMENSIONS},
     }
+    tie = np.random.default_rng(1).random(len(topics))
     for name, sc in (("model", score), ("popularity", pop), ("novelty_only", nov), ("random", rand)):
-        order = np.argsort(-sc, kind="mergesort")
+        # ties are broken at random: a stable sort would silently fall back to the generation order,
+        # which is itself a (plausibility) ranking and made constant baselines look strong
+        order = np.lexsort((tie, -sc))
         res[name] = {f"p@{k}": precision_at_k(order, y, k) for k in ks}
         res[name].update({f"ndcg@{k}": ndcg_at_k(order, y, k) for k in ks})
     for k in ks:

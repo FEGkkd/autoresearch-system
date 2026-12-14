@@ -23,9 +23,12 @@ def launch(s: Session, kind: str, params: dict, sync: bool) -> JobOut:
 
 
 def domain_out(s: Session, d: Domain) -> dict:
-    n = s.scalar(select(func.count()).select_from(DomainPaper).where(DomainPaper.domain_id == d.id))
+    n = s.scalar(select(func.count()).select_from(DomainPaper).where(DomainPaper.domain_id == d.id,
+                                                                     DomainPaper.excluded.is_(None)))
+    n_ex = s.scalar(select(func.count()).select_from(DomainPaper).where(DomainPaper.domain_id == d.id,
+                                                                        DomainPaper.excluded.is_not(None)))
     return {"id": d.id, "name": d.name, "description": d.description, "queries": d.queries,
-            "is_demo": d.is_demo, "n_papers": n}
+            "is_demo": d.is_demo, "n_papers": n, "n_excluded": n_ex}
 
 
 @router.get("/domains")
@@ -79,7 +82,8 @@ def pipeline(domain_id: int, body: PipelineIn, sync: bool = False, s: Session = 
 def list_papers(domain_id: int, limit: int = Query(50, le=500), offset: int = 0, q: str | None = None,
                 s: Session = Depends(get_db)) -> list[dict]:
     stmt = (select(Paper).join(DomainPaper, DomainPaper.paper_id == Paper.id)
-            .where(DomainPaper.domain_id == domain_id).order_by(Paper.published_date.desc()))
+            .where(DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_(None))
+            .order_by(Paper.published_date.desc()))
     if q:
         stmt = stmt.where(Paper.title.ilike(f"%{q}%"))
     return [{"id": p.id, "title": p.title, "published_date": p.published_date, "venue": p.venue, "url": p.url,

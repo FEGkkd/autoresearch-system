@@ -25,7 +25,7 @@ generate produce predict enhance surpass exceed boost fail degrade struggle suff
 consider study investigate explore apply obtain compute estimate perform make take enable support capture
 transfer adapt generalize scale operate deploy run reach attain match lack need suggest indicate reveal
 observe find prove derive validate verify extend integrate employ adopt rely bridge mitigate
-alleviate""".split()
+alleviate garner attract gain receive draw""".split()
 VERBS = frozenset(
     {v for st in _VERB_STEMS for v in (st, st + "s", st + "d", st + "ed", st + "es", st + "ing",
                                          (st[:-1] + "ing") if st.endswith("e") else st + "ing")}
@@ -81,8 +81,15 @@ recent modern conventional traditional classical popular common unknown unseen g
 physical""".split())
 
 
+# Trailing words that only say "this is a kind of method/problem": "machine learning techniques" and
+# "assembly tasks" denote the same concept as "machine learning" and "assembly".
+GENERIC_TAILS = frozenset("""technique method approach algorithm framework paradigm scheme strategy task problem
+pipeline methodology""".split())
+
+
 def canonical_key(phrase: str) -> str:
-    """Canonical concept key: lowercase, ascii, singularised content words (order kept)."""
+    """Canonical concept key: lowercase, ascii, singularised content words (order kept), without leading
+    modifiers ("novel", "complex") or generic tails ("techniques", "tasks")."""
     toks = [ADJ_TO_NOUN.get(t, t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
     toks = [singularize(t) for t in toks]
     toks = [t for t in toks if t not in STOPWORDS or t in {"of"}]
@@ -90,6 +97,10 @@ def canonical_key(phrase: str) -> str:
         toks.pop(0)
     while toks and toks[-1] in STOPWORDS:
         toks.pop()
+    while len(toks) > 1 and toks[-1] in GENERIC_TAILS:
+        toks.pop()
+        while toks and toks[-1] in STOPWORDS:
+            toks.pop()
     return " ".join(toks)[:250]
 
 

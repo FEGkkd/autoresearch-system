@@ -132,8 +132,14 @@ def test_corpus_level_acronym_merge(db):
     db.commit()
     st = run_extraction(db, d.id, "rule")
     assert st["acronyms_merged"] >= 1
-    names = {c.name for c in db.scalars(sel(Concept).where(Concept.type == "method"))}
-    assert "vla" not in names and "vision language action" in names
+    from rae.db.models import Element as El
+
+    live = {c.name for c in db.scalars(sel(Concept).join(El, El.concept_id == Concept.id)
+                                     .where(Concept.type == "method"))}
+    assert "vla" not in live and "vision language action" in live
+    # the merged row is kept (older snapshots may refer to it) and a re-run is a no-op
+    assert db.scalars(sel(Concept).where(Concept.name == "vla")).first() is not None
+    assert run_extraction(db, d.id, "rule")["acronyms_merged"] == 0
 
 
 def test_view_uses_latest_extractor_version_only(db):
@@ -152,3 +158,40 @@ def test_view_uses_latest_extractor_version_only(db):
     run_extraction(db, d.id, "rule")
     v = CorpusView.load(db, d.id)
     assert n_old > 0 and len(v.elements) == len(db.scalars(select(Element).where(Element.extractor_version == RuleExtractor.version)).all())
+
+
+def test_variant_merge_and_generic_tails(db):
+    from sqlalchemy import select as sel
+
+    from rae.core.text import canonical_key
+    from rae.db.models import Concept, Element
+    from rae.sources.base import RawPaper
+
+    assert canonical_key("machine learning techniques") == "machine learning"
+    assert canonical_key("complex dexterous manipulation tasks") == "dexterous manipulation"
+    d = get_or_create_domain(db, "var")
+    texts = ["We propose a diffusion transformer for dexterous grasping.",
+             "We present a diffusion transformer model for in-hand manipulation.",
+             "Our approach leverages a diffusion transformer for tool use."]
+    for i, t in enumerate(texts):
+        upsert_paper(db, d, RawPaper("x", f"v{i}", f"Variant paper {i}", t), IngestStats())
+    db.commit()
+    st = run_extraction(db, d.id, "rule")
+    assert st["variants_merged"] == 1
+    live = {c.name for c in db.scalars(sel(Concept).join(Element, Element.concept_id == Concept.id))}
+    assert "diffusion transformer" in live and "diffusion transformer model" not in live
+
+
+def test_rule_extractor_v12_drops_materials_signals_and_shouting():
+    ex = RuleExtractor()
+    p = PaperText(1, "DEXTERITY: learning dexterous skills",
+                  "Robot dexterity is hard. We propose a policy using PDMS skins and EMG signals. "
+                  "State-of-the-art approaches fail to address upper-limb loss. Soft hands have garnered "
+                  "significant attention. Compared with healthy controls, we use a contrastive loss.")
+    els = [(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"]
+    methods = {t for ty, t in els if ty == "method"}
+    assert "DEXTERITY" not in methods and "PDMS" not in methods and "EMG" not in methods
+    assert ("object", "PDMS") in els and ("object", "EMG") in els
+    assert not any("upper-limb loss" in t or "attention" in t or "healthy controls" in t or "approaches" in t
+                   for _, t in els)
+    assert "contrastive loss" in methods

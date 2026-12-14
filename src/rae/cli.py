@@ -81,21 +81,29 @@ def ingest(domain: str, source: str = "arxiv", query: str = typer.Option(..., "-
 
 
 @app.command("domain-relevance")
-def domain_relevance(domain: str, any_term: list[str] = typer.Option(..., "--any", help="paper must match one"),
+def domain_relevance(domain: str, any_term: list[str] = typer.Option([], "--any", help="paper must match one"),
                      context: list[str] = typer.Option([], help="and one of these (optional)"),
                      exclude: list[str] = typer.Option([], help="and none of these"),
-                     apply: bool = typer.Option(False, help="also unlink existing off-topic papers"),
-                     dry_run: bool = False) -> None:
-    """Set the domain's relevance rule (applied at ingest; --apply prunes papers already ingested)."""
+                     strong: list[str] = typer.Option([], help="unambiguous terms that skip the context check"),
+                     apply: bool = typer.Option(False, help="re-evaluate existing papers (exclude / restore)"),
+                     dry_run: bool = False, examples: int = 10,
+                     relink_all: bool = typer.Option(False, help="clear every exclusion and stop")) -> None:
+    """Set the domain's relevance rule (applied at ingest). --apply re-checks papers already ingested:
+    off-topic ones are marked excluded (never deleted) and ones that pass a looser rule are restored."""
     from rae.db.models import Domain
-    from rae.ingest.service import apply_relevance, set_relevance
+    from rae.ingest import service as ing
 
     with session_scope() as s:
         d = s.get(Domain, _domain_id(s, domain))
-        set_relevance(s, d, any_term, context, exclude)
+        if relink_all:
+            _print({"restored": ing.relink_all(s, d)})
+            return
+        if not any_term:
+            raise typer.BadParameter("give at least one --any term")
+        ing.set_relevance(s, d, any_term, context, exclude, strong)
         out = {"relevance": d.queries["_relevance"]}
         if apply or dry_run:
-            out["applied"] = apply_relevance(s, d, dry_run=dry_run)
+            out["applied"] = ing.apply_relevance(s, d, dry_run=dry_run, examples=examples)
         _print(out)
 
 
@@ -200,10 +208,7 @@ def backtest(domain: str, cutoff: list[str] = typer.Option(..., help="YYYY-MM-DD
                              weight_profile=weight_profile, include_demo=include_demo)
             m = r.metrics
             runs.append(r.id)
-            _print({"backtest_id": r.id, "cutoff": c, "status": r.status, "n_candidates": m.get("n_candidates"),
-                    "base_rate": m.get("base_rate"), "auc": m.get("auc"), "model": m.get("model"),
-                    "random": m.get("random"), "popularity": m.get("popularity"),
-                    "leakage_checks": m.get("leakage_checks")})
+            _print({"backtest_id": r.id, "cutoff": c, "status": r.status, **m})
         if calibrate:
             wp = calibrate_from_backtests(s, runs)
             _print({"weight_profile": wp.name, "weights": wp.weights})
@@ -222,13 +227,19 @@ def outcome_add(title: str, status: str, topic_id: int | None = None, summary: s
 
 
 @app.command()
-def calibrate(name: str = "calibrated_outcomes") -> None:
-    """Refit score weights from recorded real outcomes."""
+def calibrate(name: str | None = None,
+              from_backtests: list[int] = typer.Option([], "--from-backtest",
+                                                        help="backtest id; repeat. Default: recorded outcomes")) -> None:
+    """Refit score weights from recorded real outcomes, or from finished backtests (--from-backtest)."""
+    from rae.backtest.runner import calibrate_from_backtests
     from rae.outcomes.service import calibrate_from_outcomes
 
     with session_scope() as s:
-        wp = calibrate_from_outcomes(s, name)
-        _print({"name": wp.name, "weights": wp.weights})
+        if from_backtests:
+            wp = calibrate_from_backtests(s, list(from_backtests), name)
+        else:
+            wp = calibrate_from_outcomes(s, name or "calibrated_outcomes")
+        _print({"name": wp.name, "weights": wp.weights, "notes": wp.notes})
 
 
 @app.command()

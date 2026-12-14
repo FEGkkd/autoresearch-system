@@ -60,6 +60,11 @@ GENERIC_MODIFIERS = {
     "additional", "other", "certain", "particular", "relevant", "critical", "fundamental", "remaining", "real",
     "real-world", "world", "future", "emerging", "innovative", "unified", "comprehensive", "holistic",
     "background", "objectives", "multiple", "diverse", "broad", "wide", "large", "small", "high", "low",
+    "performance", "system", "theoretical", "mathematical", "conceptual", "computational", "analytical",
+    "training", "control", "ai", "ai-based", "level", "high-level", "low-level", "invasive", "minimally",
+    "considerable", "increasing", "growing", "extensive", "substantial", "good", "better",
+    "superior", "strong", "powerful", "intelligent", "smart", "automated", "automatic", "experimental",
+    "numerical", "structural", "physical", "digital", "technical", "technological", "scientific",
 }
 # Phrases that are too generic to be useful concepts on their own.
 GENERIC = {
@@ -79,12 +84,33 @@ GENERIC = {
     "suites", "manipulation", "grasp", "grasping", "hand", "hands", "finger", "fingers", "platform", "platforms",
     "frameworks", "representation", "representations", "optimization", "controller", "controllers",
     "planning", "perception", "prediction", "estimation", "detection", "reasoning", "adaptation",
+    "attention", "flow", "search", "matching", "sampling", "prior", "filter", "filtering", "embedding",
+    "encoder", "decoder", "tuning", "training", "ai", "rgb", "mapping", "material", "materials",
+    "mechanism", "mechanisms", "process", "processes", "concept", "concepts", "principle", "principles",
 }
+
+# Named entities that the name pattern would otherwise call methods: materials and body signals are
+# objects of study, review protocols are not research methods.
+NAMED_TYPES: dict[str, str | None] = {
+    **{m: "object" for m in """pdms mxene tpu tpe pla pet pvdf pu cnt cnts ecoflex lce lces sma smas dea deas
+       hasel silicone hydrogel graphene agnw agnws pedot pss pi pdms-based""".split()},
+    **{m: "object" for m in "emg semg eeg ecog ecg eog fmg mmg imu imus".split()},
+    **{m: None for m in "prisma covid covid-19 ieee acm usa".split()},
+}
+# "loss" is a method head only for training objectives ("contrastive loss"), not "limb loss".
+NON_ML_LOSS = {"limb", "upper-limb", "upper", "lower", "lower-limb", "hand", "finger", "arm", "weight", "hearing",
+               "vision", "sensory", "function", "functional", "data", "packet", "energy", "power", "heat",
+               "friction", "grip", "information", "blood", "bone", "muscle", "tissue", "amputation"}
+# Canonical keys that the head rules mistype (clinical / generic wording).
+BLOCKED_KEYS = {"healthy control", "healthy subject", "limb loss", "upper limb loss", "control group",
+                "state of art", "art", "proof of concept"}
 
 
 def is_generic(key_tokens: list[str]) -> bool:
     """True if a phrase is only generic modifiers + a generic head (e.g. "prior approaches")."""
-    toks = [t for t in key_tokens if t]
+    from rae.core.text import STOPWORDS
+
+    toks = [t for t in key_tokens if t and t not in STOPWORDS]
     if not toks:
         return True
     *mods, head = toks

@@ -50,7 +50,7 @@ def _pending_papers(s: Session, domain_id: int, extractor: Extractor, limit: int
     q = (
         select(Paper)
         .join(DomainPaper, DomainPaper.paper_id == Paper.id)
-        .where(DomainPaper.domain_id == domain_id, Paper.id.not_in(done))
+        .where(DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_(None), Paper.id.not_in(done))
         .order_by(Paper.id)
     )
     if limit:
@@ -95,8 +95,9 @@ def run_extraction(s: Session, domain_id: int, extractor: str | Extractor = "rul
             stats["elements"] += len(els)
         s.commit()  # checkpoint per batch
     log.info("extraction %s: %s", ex.name, stats)
-    if stats["papers"]:
-        stats.update(merge_acronym_concepts(s))
+    # corpus-level synonym merges; idempotent, so they also run when no paper was pending
+    stats.update(merge_acronym_concepts(s))
+    stats.update(merge_variant_concepts(s))
     return stats
 
 
@@ -107,7 +108,6 @@ def merge_acronym_concepts(s: Session, min_count: int = 2, min_agreement: float 
     Evidence is untouched: elements keep their text/quote; only the concept link changes."""
     from collections import Counter, defaultdict
 
-    from sqlalchemy import update
 
     defs: dict[tuple[str, str], Counter] = defaultdict(Counter)
     rows = s.execute(select(Element.text, Element.type, Concept.name).join(Concept, Concept.id == Element.concept_id)
@@ -128,9 +128,51 @@ def merge_acronym_concepts(s: Session, min_count: int = 2, min_agreement: float 
         src, dst = concepts.get((typ, acr_key)), concepts.get((typ, long_key))
         if src is None or dst is None or src.id == dst.id:
             continue
-        s.execute(update(Element).where(Element.concept_id == src.id).values(concept_id=dst.id))
-        dst.aliases = sorted(set((dst.aliases or []) + (src.aliases or []) + [src.display_name]))
-        s.delete(src)
-        merged += 1
+        if _repoint(s, src, dst):
+            merged += 1
     s.commit()
     return {"acronyms_merged": merged, "acronyms_seen": len(defs)}
+
+
+def _repoint(s: Session, src: Concept, dst: Concept) -> int:
+    """Move all elements of ``src`` to ``dst``. The ``src`` row stays (older snapshots' graph edges and topics
+    still refer to it); with no elements left it simply drops out of every new corpus view."""
+    from sqlalchemy import update
+
+    n = s.execute(update(Element).where(Element.concept_id == src.id).values(concept_id=dst.id)).rowcount or 0
+    if n:
+        dst.aliases = sorted(set((dst.aliases or []) + (src.aliases or []) + [src.display_name]))
+    return n
+
+
+VARIANT_TAILS = ("model", "agent", "system", "network", "approach", "method")
+
+
+def merge_variant_concepts(s: Session) -> dict[str, int]:
+    """Merge "<X> model" / "<X> agent" / ... into concept <X> of the same type when <X> is itself a concept
+    with elements ("vision language action model" -> "vision language action", "RL agent" -> "RL" ->
+    reinforcement learning). Keys are resolved through aliases left by earlier merges."""
+    live = {cid for (cid,) in s.execute(select(Element.concept_id).where(Element.concept_id.is_not(None)).distinct())}
+    concepts = [c for c in s.scalars(select(Concept)) if c.id in live]
+    by_key: dict[tuple[str, str], Concept] = {(c.type, c.name): c for c in concepts}
+    for c in concepts:  # alias keys point at the concept that absorbed them
+        for a in c.aliases or []:
+            by_key.setdefault((c.type, canonical_key(a)), c)
+    # orphaned (already merged) concepts: route their key to the absorbing concept too
+    for c in s.scalars(select(Concept).where(Concept.id.not_in(live))):
+        for a in [c.display_name, *(c.aliases or [])]:
+            k = (c.type, canonical_key(a))
+            if k in by_key:
+                by_key.setdefault((c.type, c.name), by_key[k])
+    merged = 0
+    for c in concepts:
+        toks = c.name.split()
+        if len(toks) < 2 or toks[-1] not in VARIANT_TAILS:
+            continue
+        dst = by_key.get((c.type, " ".join(toks[:-1])))
+        if dst is None or dst.id == c.id:
+            continue
+        if _repoint(s, c, dst):
+            merged += 1
+    s.commit()
+    return {"variants_merged": merged}

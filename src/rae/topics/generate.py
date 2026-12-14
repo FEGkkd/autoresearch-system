@@ -32,6 +32,11 @@ class GenerationConfig:
     objects_per_pair: int = 5
     methods_per_problem: int = 12  # for method-combination candidates
     per_paradigm: int = 25
+    # A problem that is mentioned by more than this share of the corpus AND by far more papers than the
+    # next problems (``field_problem_ratio`` x the 5th largest) is the field itself ("dexterous manipulation"
+    # in a dexterous-hand corpus): "apply X to <the whole field>" is not a topic, so it is not paired.
+    max_problem_share: float = 0.05
+    field_problem_ratio: float = 3.0
     weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     persist_unfiltered: bool = False
 
@@ -52,12 +57,23 @@ class Candidate:
         return self.kind + ":" + "-".join(str(c) for c in sorted(self.comps))
 
 
+def _pairable_problems(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    v = ctx.view
+    n = max(1, len(v.papers))
+    sup = np.array([v.support[p] for p in ctx.P], dtype=float)
+    if len(sup) < 5:
+        return np.ones(len(sup), dtype=bool)
+    fifth = float(np.sort(sup)[::-1][4])
+    field_wide = (sup / n > cfg.max_problem_share) & (sup >= cfg.field_problem_ratio * max(1.0, fifth))
+    return ~field_wide
+
+
 def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.M or not ctx.P:
         return
     C, PL = ctx.C_MP, ctx.plaus
-    mask = (C <= cfg.max_pair_cooc) & (PL > 0)
+    mask = (C <= cfg.max_pair_cooc) & (PL > 0) & _pairable_problems(ctx, cfg)[None, :]
     idx = np.argwhere(mask)
     order = np.argsort(-PL[mask])[: cfg.max_candidates]
     for o in order:
@@ -97,7 +113,10 @@ def _combinations(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candid
     if len(ctx.M) < 2 or not ctx.P:
         return
     C_MM = v.incidence(ctx.M, ctx.M)
+    ok = _pairable_problems(ctx, cfg)
     for j, p in enumerate(ctx.P):
+        if not ok[j]:
+            continue
         col = ctx.C_MP[:, j]
         top = [i for i in np.argsort(-col)[: cfg.methods_per_problem] if col[i] >= 2]
         for a, b in combinations(top, 2):
@@ -124,6 +143,7 @@ def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: 
         own = {x["concept_id"] for x in (par.signature or {}).get("problem", [])}
         row = ctx.plaus[i].copy()
         row[ctx.C_MP[i] > 0] = 0
+        row[~_pairable_problems(ctx, cfg)] = 0
         n = 0
         for j in np.argsort(-row):
             if row[j] <= 0 or n >= cfg.per_paradigm:

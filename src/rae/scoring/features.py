@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from rae.core.corpus import CorpusView
+from rae.extract.lexicon import GENERIC
 
 DIMENSIONS = ("novelty", "plausibility", "momentum", "feasibility", "impact", "low_competition")
 DEFAULT_WEIGHTS = {
@@ -52,25 +53,35 @@ class FeatureContext:
         # degree-normalised so that popular problems/methods do not dominate the prediction
         Cn = C / np.sqrt(np.maximum(1e-9, C.sum(1, keepdims=True)) * np.maximum(1e-9, C.sum(0, keepdims=True)))
         pred = (self.S_M @ Cn + Cn @ self.S_P) if C.size else C
-        mx = float(pred.max()) if pred.size else 0.0
-        self.plaus = pred / mx if mx > 0 else pred
-        # momentum: growth of a concept in the recent window vs. its earlier rate
-        recent = v.recent_papers(RECENT_DAYS)
-        years_span = max(1.0, len(v.years))
+        # Raw link-prediction scores are heavy-tailed (a few hub pairs near 1, the rest near 0), which made
+        # plausibility almost invisible next to the other dimensions. Use the percentile among all positive
+        # method-problem cells instead (same order, uniform spread). ``plaus_raw`` keeps the raw value.
+        self.plaus_raw = pred
+        self.plaus = _percentile(pred)
+        self.S_M_pct = _percentile(self.S_M)
+        # momentum: growth of a concept in the recent window vs. the corpus as a whole. Windows scale with
+        # the corpus' time span, so a two-year corpus still has a "recent" part to compare against.
+        span = v.span_days
+        recent_days = int(min(RECENT_DAYS, max(60, span / 3)))
+        recent = v.recent_papers(recent_days)
+        dated = sum(1 for p in v.papers.values() if p.published_date)
+        share = len(recent) / dated if dated else 0.0
+        self.windows = {"span_days": span, "recent_days": recent_days, "recent_share": share}
         self.recent_count = {c: len(v.concept_papers.get(c, set()) & recent) for c in v.concepts}
-        recent_share_expected = min(1.0, (RECENT_DAYS / 365) / years_span)
         self.momentum_c: dict[int, float] = {}
         for c in v.concepts:
-            tot = v.support[c]
-            exp_recent = tot * recent_share_expected
-            growth = (self.recent_count[c] + 1) / (exp_recent + 1)
+            growth = (self.recent_count[c] + 1) / (v.support[c] * share + 1)
             self.momentum_c[c] = float(1 / (1 + np.exp(-2 * np.log(growth))))
-        comp_recent = v.recent_papers(COMPETITION_DAYS)
+        comp_days = int(min(COMPETITION_DAYS, max(60, span / 3)))
+        self.windows["competition_days"] = comp_days
+        comp_recent = v.recent_papers(comp_days)
         self.C_MP_recent = self._restricted_incidence(comp_recent)
         self.max_sup_P = max([v.support[c] for c in self.P], default=1)
         self.max_sup_O = max([v.support[c] for c in self.O], default=1)
         self.ndata_P = (self.C_PD > 0).sum(axis=1) if self.C_PD.size else np.zeros(len(self.P))
         self.coverage = v.extraction_coverage
+        self.rel_M = _lexical_relatives(v, self.M)
+        self.rel_P = _lexical_relatives(v, self.P)
         confs = [e.confidence for e in v.elements if e.concept_id is not None]
         self.mean_conf = float(np.mean(confs)) if confs else 0.0
 
@@ -95,17 +106,26 @@ class FeatureContext:
         cooc_all = len(v.cooc(*comps)) if comps else 0
         sup = [v.support[c] for c in comps]
         f: dict[str, float] = {"cooc_all": cooc_all, "min_support": min(sup) if sup else 0}
-        # novelty: nobody (or almost nobody) has combined all components yet
-        f["novelty"] = float(np.exp(-cooc_all / 1.5))
+        # novelty: nobody (or almost nobody) has combined all components yet -- not even under a broader or
+        # narrower name ("model-based RL" is not new for a problem that "reinforcement learning" is used on)
+        near = 0.0
+        for m in methods:
+            for p in problems:
+                near = max(near, self.near_cooc(m, p))
+        f["near_cooc"] = near
+        f["novelty"] = float(np.exp(-cooc_all / 1.5) * np.exp(-near / 4))
         if kind in ("contradiction", "missing_mechanism"):
             f["novelty"] = float(_sat(extra_evidence, 3))  # the open question itself is the novelty
         # plausibility: structural evidence that the components belong together
         pl = []
+        raw = []
         for m in methods:
             for p in problems:
                 pl.append(self.plaus[self.mi[m], self.pi[p]])
+                raw.append(self.plaus_raw[self.mi[m], self.pi[p]])
         if len(methods) >= 2:
-            pl.append(self.S_M[self.mi[methods[0]], self.mi[methods[1]]])
+            pl.append(self.S_M_pct[self.mi[methods[0]], self.mi[methods[1]]])
+        f["plausibility_raw"] = float(np.mean(raw)) if raw else 0.0
         if kind in ("contradiction", "missing_mechanism"):
             pl.append(float(_sat(extra_evidence, 2)))
         f["plausibility"] = float(np.mean(pl)) if pl else 0.0
@@ -132,6 +152,54 @@ class FeatureContext:
         f["confidence"] = float(_sat(min(sup) if sup else 0, 6) * min(1.0, self.coverage / 0.8)
                                 * (0.5 + 0.5 * self.mean_conf))
         return f
+
+
+    def near_cooc(self, m: int, p: int) -> float:
+        """Max co-occurrence of a lexical relative of ``m`` with ``p`` (or of ``m`` with a relative of ``p``)."""
+        i, j = self.mi[m], self.pi[p]
+        best = 0.0
+        for i2 in self.rel_M.get(i, ()):
+            best = max(best, float(self.C_MP[i2, j]))
+        for j2 in self.rel_P.get(j, ()):
+            best = max(best, float(self.C_MP[i, j2]))
+        return best
+
+
+def _percentile(X: np.ndarray) -> np.ndarray:
+    """Percentile rank (0, 1] of every positive entry; zeros stay 0."""
+    out = np.zeros_like(X, dtype=float)
+    pos = X > 0
+    n = int(pos.sum())
+    if n:
+        from scipy.stats import rankdata
+
+        out[pos] = rankdata(X[pos], method="average") / n
+    return out
+
+
+def _lexical_relatives(v: CorpusView, ids: list[int]) -> dict[int, list[int]]:
+    """Index pairs (by position in ``ids``) whose keys nest: "reinforcement learning" is a relative of
+    "deep reinforcement learning" and vice versa. Single generic words are never relatives."""
+    toks = [frozenset(v.concepts[c][1].split()) for c in ids]
+    by_tok: dict[str, list[int]] = {}
+    for i, t in enumerate(toks):
+        for w in t:
+            by_tok.setdefault(w, []).append(i)
+    rel: dict[int, list[int]] = {}
+    for i, t in enumerate(toks):
+        if not t:
+            continue
+        rarest = min(t, key=lambda w: len(by_tok[w]))
+        cands = set(by_tok[rarest])
+        for w in t:  # supersets of t contain every word of t
+            if len(by_tok[w]) < 2000:
+                cands &= set(by_tok[w])
+        for k in cands:
+            if k != i and t < toks[k] and (len(t) > 1 or (len(by_tok[next(iter(t))]) < 50
+                                                         and next(iter(t)) not in GENERIC)):
+                rel.setdefault(i, []).append(k)
+                rel.setdefault(k, []).append(i)
+    return rel
 
 
 def score(features: dict[str, float], weights: dict[str, float]) -> tuple[float, dict[str, float]]:

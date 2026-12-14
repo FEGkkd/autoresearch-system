@@ -71,7 +71,7 @@ class CorpusView:
             select(Paper.id, Paper.title, Paper.abstract, Paper.published_date, Paper.year, Paper.url,
                    Paper.citation_count, Paper.is_demo)
             .join(DomainPaper, DomainPaper.paper_id == Paper.id)
-            .where(DomainPaper.domain_id == domain_id)
+            .where(DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_(None))
         )
         if cutoff is not None:
             q = q.where(Paper.published_date.is_not(None), Paper.published_date < cutoff)
@@ -171,6 +171,14 @@ class CorpusView:
     def max_date(self) -> date | None:
         ds = [p.published_date for p in self.papers.values() if p.published_date]
         return max(ds) if ds else None
+
+    @cached_property
+    def span_days(self) -> int:
+        """Days from the earliest dated paper to the reference date (cutoff, else latest paper)."""
+        ds = [p.published_date for p in self.papers.values() if p.published_date]
+        if not ds:
+            return 0
+        return max(1, ((self.cutoff or max(ds)) - min(ds)).days)
 
     @cached_property
     def years(self) -> list[int]:

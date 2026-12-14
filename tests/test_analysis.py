@@ -101,3 +101,46 @@ def test_large_candidate_cap(db, demo_domain):
                           gen=GenerationConfig(min_support=1, max_pair_cooc=3, max_candidates=50))
     assert snap.stats["topics"]["generated"] <= 50
     assert db.get(Snapshot, snap.id).status == "done"
+
+
+def test_short_corpus_momentum_and_percentile_plausibility(db, demo_domain):
+    """A corpus spanning ~2 years must still have a 'recent' window (momentum used to be constant 0.5)."""
+    from datetime import date
+
+    from rae.scoring.features import FeatureContext
+
+    v = CorpusView.load(db, demo_domain.id, start=date(2024, 1, 1))
+    assert v.span_days < 800
+    ctx = FeatureContext(v, 3)
+    mom = np.array(list(ctx.momentum_c.values()))
+    assert mom.std() > 0.01 and ctx.windows["recent_days"] < v.span_days
+    pos = ctx.plaus[ctx.plaus > 0]
+    assert pos.max() == 1.0 and 0.4 < float(np.median(pos)) < 0.6  # uniform spread, same order as raw
+    i, j = np.unravel_index(np.argmax(ctx.plaus_raw), ctx.plaus_raw.shape)
+    assert ctx.plaus[i, j] == 1.0
+
+
+def test_field_wide_problem_is_not_paired():
+    from types import SimpleNamespace
+
+    from rae.topics.generate import _pairable_problems
+
+    sup = {1: 600, 2: 140, 3: 120, 4: 100, 5: 90, 6: 50}
+    ctx = SimpleNamespace(view=SimpleNamespace(papers=range(4500), support=sup), P=list(sup))
+    ok = _pairable_problems(ctx, GenerationConfig())
+    assert list(ok) == [False, True, True, True, True, True]
+    sup2 = {1: 100, 2: 90, 3: 80, 4: 60, 5: 50}  # no outlier (demo-like): keep everything
+    ctx2 = SimpleNamespace(view=SimpleNamespace(papers=range(600), support=sup2), P=list(sup2))
+    assert _pairable_problems(ctx2, GenerationConfig()).all()
+
+
+def test_lexical_relatives_lower_novelty():
+    from types import SimpleNamespace
+
+    from rae.scoring.features import _lexical_relatives
+
+    names = {1: "reinforcement learning", 2: "deep reinforcement learning", 3: "model reinforcement learning",
+             4: "diffusion policy", 5: "learning"}
+    v = SimpleNamespace(concepts={c: ("method", k, k) for c, k in names.items()})
+    rel = _lexical_relatives(v, [1, 2, 3, 4, 5])
+    assert set(rel[0]) == {1, 2} and 0 in rel[1] and 3 not in rel

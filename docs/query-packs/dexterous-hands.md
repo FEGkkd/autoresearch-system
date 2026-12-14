@@ -12,6 +12,12 @@ Tested on the 2025-01 … 2026-12 window (5,834 papers, 97.7 % mention a query t
   split long windows into quarters).
 - **"multi-finger"** also matches GaN HEMT transistor layouts; **"dexterity"** matches surgery/rehabilitation.
   The relevance rule below removes those.
+- **Do not require a context word for unambiguous terms.** A strict `--context` check dropped real
+  dexterous-hand papers whose abstract never says hand/finger/grasp (e.g. dexterous piano playing). Terms
+  given with `--strong` admit a paper on their own; `--exclude` still applies.
+- Off-topic papers are **marked excluded, never deleted** (also at ingest). Re-running
+  `rae domain-relevance ... --apply` with a looser rule restores them without re-fetching;
+  `--relink-all` clears every exclusion. `rae coverage` reports the excluded counts by reason.
 - Journals with year-only dates are stored as `YYYY-01-01` (visible as a January spike).
 
 ## Commands
@@ -26,7 +32,10 @@ rae domain-relevance "$D" \
   --any "five-fingered" --any "Shadow Hand" --any "Allegro" --any "LEAP Hand" --any "prosthetic hand*" \
   --any "hand retargeting" \
   --context "hand*" --context "finger*" --context "grasp*" --context "manipulat*" --context gripper* \
-  --exclude HEMT --exclude transistor* --exclude wellbore --exclude "hydraulic fracturing"
+  --strong dexterous --strong "in-hand manipulation" --strong "in-hand reorientation" \
+  --strong "multi-fingered hand*" --strong "Allegro hand" --strong "LEAP Hand" --strong "Shadow Hand" \
+  --exclude HEMT --exclude transistor* --exclude wellbore --exclude "hydraulic fracturing" \
+  --dry-run   # then the same command with --apply
 
 Q='all:dexterous OR all:dexterity OR all:"multi-fingered" OR all:multifingered OR all:"multi-finger" OR all:"in-hand manipulation" OR all:"in-hand reorientation" OR all:"in-hand rotation" OR all:"robotic hand" OR all:"robot hand" OR all:"robotic hands" OR all:"robot hands" OR all:"anthropomorphic hand" OR all:"humanoid hand" OR all:"five-fingered" OR all:"Shadow Hand" OR all:"Allegro hand" OR all:"LEAP hand" OR all:"prosthetic hand" OR all:"hand retargeting" OR all:"dexterous hand"'
 # one window per month so each result set pages completely; rerun a month until fetched == source_total
