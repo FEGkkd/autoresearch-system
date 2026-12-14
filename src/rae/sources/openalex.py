@@ -70,11 +70,15 @@ class OpenAlexSource:
     def __init__(self, http: CachedHttp | None = None) -> None:
         self.http = http or CachedHttp(min_interval_s=0.15)
 
-    def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None) -> FetchPage:
+    def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
+                   until: date | None = None) -> FetchPage:
+        """``query`` goes to OpenAlex full-text ``search`` (supports AND / OR / NOT and "phrases")."""
         s = get_settings()
         filters = ["has_abstract:true"]
         if since:
             filters.append(f"from_publication_date:{since.isoformat()}")
+        if until:
+            filters.append(f"to_publication_date:{until.isoformat()}")
         params: dict[str, Any] = {
             "search": query,
             "filter": ",".join(filters),
@@ -89,4 +93,5 @@ class OpenAlexSource:
         data = self.http.get_json(API, params)
         papers = [p for p in (parse_work(w) for w in data.get("results", [])) if p]
         nxt = (data.get("meta") or {}).get("next_cursor")
-        return FetchPage(papers=papers, next_cursor={"cursor": nxt} if nxt and papers else None)
+        total = (data.get("meta") or {}).get("count")
+        return FetchPage(papers=papers, next_cursor={"cursor": nxt} if nxt and papers else None, total=total)

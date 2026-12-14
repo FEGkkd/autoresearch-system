@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from sklearn.decomposition import TruncatedSVD
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from rae.core.corpus import CONCEPT_TYPES, CorpusView
@@ -96,3 +96,29 @@ def trends(s: Session, domain_id: int, type_: str = "method", top: int = 15, cut
 def paradigm_papers(s: Session, paradigm_id: int, limit: int = 50) -> list[int]:
     return list(s.scalars(select(PaperParadigm.paper_id).where(PaperParadigm.paradigm_id == paradigm_id)
                           .order_by(PaperParadigm.weight.desc()).limit(limit)))
+
+
+def coverage(s: Session, domain_id: int, top_venues: int = 40) -> dict:
+    """How complete is the corpus? Papers per month / source / venue, abstract and extraction coverage."""
+    from collections import Counter
+
+    from rae.db.models import DomainPaper, Paper, PaperExtraction, PaperSource
+
+    pids = select(DomainPaper.paper_id).where(DomainPaper.domain_id == domain_id)
+    rows = s.execute(select(Paper.id, Paper.published_date, Paper.venue, Paper.abstract.is_not(None))
+                     .where(Paper.id.in_(pids))).all()
+    months = Counter(r[1].strftime("%Y-%m") for r in rows if r[1])
+    venues = Counter((r[2] or "(none / preprint only)") for r in rows)
+    sources = Counter(x for (x,) in s.execute(select(PaperSource.source).where(PaperSource.paper_id.in_(pids))))
+    multi = s.execute(select(PaperSource.paper_id).where(PaperSource.paper_id.in_(pids))
+                      .group_by(PaperSource.paper_id).having(func.count(func.distinct(PaperSource.source)) > 1)).all()
+    extracted = s.scalar(select(func.count(func.distinct(PaperExtraction.paper_id))).where(PaperExtraction.paper_id.in_(pids)))
+    return {
+        "papers": len(rows),
+        "with_abstract": sum(1 for r in rows if r[3]),
+        "extracted": extracted,
+        "per_month": dict(sorted(months.items())),
+        "per_source_hits": dict(sources),
+        "found_in_multiple_sources": len(multi),
+        "top_venues": dict(venues.most_common(top_venues)),
+    }

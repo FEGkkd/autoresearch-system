@@ -52,7 +52,15 @@ def get_domain(domain_id: int, s: Session = Depends(get_db)) -> dict:
 @router.post("/domains/{domain_id}/ingest", response_model=JobOut)
 def ingest(domain_id: int, body: IngestIn, sync: bool = False, s: Session = Depends(get_db)) -> JobOut:
     get_or_404(s, Domain, domain_id)
-    return launch(s, "ingest", {"domain_id": domain_id, **body.model_dump()}, sync)
+    return launch(s, "ingest", {"domain_id": domain_id, **body.model_dump(mode="json")}, sync)
+
+
+@router.get("/domains/{domain_id}/coverage")
+def coverage(domain_id: int, s: Session = Depends(get_db)) -> dict:
+    from rae.analytics.views import coverage as cov
+
+    get_or_404(s, Domain, domain_id)
+    return cov(s, domain_id)
 
 
 @router.post("/domains/{domain_id}/extract", response_model=JobOut)

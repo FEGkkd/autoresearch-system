@@ -19,7 +19,7 @@ class PluginSource:
     def __init__(self, **_):
         pass
 
-    def fetch_page(self, query, cursor, page_size, since=None):
+    def fetch_page(self, query, cursor, page_size, since=None, until=None):
         papers = [RawPaper("testsrc", f"t{i}", f"Test paper {i} on {query}", ABS.replace("diffusion", ["diffusion", "transformer"][i % 2]),
                            published_date=date(2020 + i % 5, 1 + i % 12, 1)) for i in range(40)]
         return FetchPage(papers, None)

@@ -18,6 +18,8 @@ class IngestIn(BaseModel):
     max_papers: int = Field(200, ge=1, le=100_000)
     mode: Literal["backfill", "update"] = "backfill"
     page_size: int = Field(100, ge=1, le=1000)
+    since: date | None = None
+    until: date | None = None
 
 
 class ExtractIn(BaseModel):
@@ -54,6 +56,8 @@ class SourceSpec(BaseModel):
     query: str
     max_papers: int = 200
     mode: Literal["backfill", "update"] = "backfill"
+    since: date | None = None
+    until: date | None = None
 
 
 class PipelineIn(BaseModel):

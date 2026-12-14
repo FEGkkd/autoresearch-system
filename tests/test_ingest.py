@@ -16,7 +16,7 @@ class FakeSource:
         self.papers = papers
         self.calls = []
 
-    def fetch_page(self, query, cursor, page_size, since=None):
+    def fetch_page(self, query, cursor, page_size, since=None, until=None):
         self.calls.append((cursor, page_size, since))
         pool = [p for p in self.papers if since is None or (p.published_date and p.published_date >= since)]
         start = (cursor or {}).get("start", 0)
@@ -97,3 +97,21 @@ def test_near_duplicate_requires_shared_authors(db):
     c = rp(3, title="Diffusion policy for dexterous manipulation of cloth (part 3)", authors=["Ann Lee"])
     st = ingest(db, d, FakeSource([a, b, c]), "q")
     assert st.inserted == 2  # c is a near-duplicate of a (same authors); b is a different paper
+
+
+def test_windows_have_separate_cursors_and_report_totals(db):
+    d = get_or_create_domain(db, "t")
+    src = FakeSource([rp(i) for i in range(5)])
+    ingest(db, d, src, "q", since=date(2024, 1, 1), until=date(2024, 1, 31))
+    ingest(db, d, src, "q", since=date(2024, 2, 1), until=date(2024, 2, 28))
+    keys = sorted(c.query for c in db.scalars(select(IngestCursor)))
+    assert keys == ["q @[2024-01-01..2024-01-31]", "q @[2024-02-01..2024-02-28]"]
+
+
+def test_coverage_view(db):
+    from rae.analytics.views import coverage
+
+    d = get_or_create_domain(db, "t")
+    ingest(db, d, FakeSource([rp(1, venue="ICRA"), rp(2)]), "q")
+    c = coverage(db, d.id)
+    assert c["papers"] == 2 and c["top_venues"]["ICRA"] == 1 and c["per_month"]

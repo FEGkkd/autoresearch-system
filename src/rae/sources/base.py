@@ -34,6 +34,7 @@ class RawPaper:
 class FetchPage:
     papers: list[RawPaper]
     next_cursor: dict[str, Any] | None  # None = exhausted
+    total: int | None = None  # total hits reported by the source for this query, when available
 
 
 @runtime_checkable
@@ -41,5 +42,6 @@ class SourceAdapter(Protocol):
     name: str
 
     def fetch_page(
-        self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None
+        self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
+        until: date | None = None,
     ) -> FetchPage: ...

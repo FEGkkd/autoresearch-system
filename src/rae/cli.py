@@ -59,15 +59,31 @@ def domain_add(name: str, description: str = "", query: list[str] = typer.Option
 
 @app.command()
 def ingest(domain: str, source: str = "arxiv", query: str = typer.Option(..., "--query", "-q"),
-           max_papers: int = 200, mode: str = "backfill", page_size: int = 100) -> None:
-    """Fetch papers from a real source (arxiv | openalex | semantic_scholar)."""
+           max_papers: int = 200, mode: str = "backfill", page_size: int = 100,
+           since: str | None = typer.Option(None, help="YYYY-MM-DD, publication window start"),
+           until: str | None = typer.Option(None, help="YYYY-MM-DD, publication window end (inclusive)")) -> None:
+    """Fetch papers from a real source (arxiv | openalex | semantic_scholar). Re-running resumes."""
     from rae.db.models import Domain
     from rae.ingest.service import ingest as do_ingest
 
     init_db()
     with session_scope() as s:
-        st = do_ingest(s, s.get(Domain, _domain_id(s, domain)), source, query, max_papers, mode, page_size)
-        _print(st.__dict__)
+        st = do_ingest(s, s.get(Domain, _domain_id(s, domain)), source, query, max_papers, mode, page_size,
+                       since=date.fromisoformat(since) if since else None,
+                       until=date.fromisoformat(until) if until else None)
+        out = dict(st.__dict__)
+        if st.source_total is not None:
+            out["coverage_note"] = f"source reports {st.source_total} hits for this query/window; fetched {st.fetched}"
+        _print(out)
+
+
+@app.command()
+def coverage(domain: str) -> None:
+    """Corpus coverage: papers per month, per source, per venue."""
+    from rae.analytics.views import coverage as cov
+
+    with session_scope() as s:
+        _print(cov(s, _domain_id(s, domain)))
 
 
 @app.command()

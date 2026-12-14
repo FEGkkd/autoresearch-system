@@ -26,6 +26,7 @@ class IngestStats:
     linked: int = 0
     skipped_no_abstract: int = 0
     pages: int = 0
+    source_total: int | None = None  # hits the source reports for this query/window (coverage check)
     errors: list[str] = field(default_factory=list)
 
 
@@ -73,26 +74,29 @@ def ingest(
     page_size: int = 100,
     require_abstract: bool = True,
     adapter_kwargs: dict[str, Any] | None = None,
+    since: date | None = None,
+    until: date | None = None,
 ) -> IngestStats:
     """``backfill`` resumes from the stored cursor; ``update`` fetches papers newer than the latest seen
-    date (with a 3-day overlap that de-duplication absorbs)."""
+    date (with a 3-day overlap that de-duplication absorbs). ``since``/``until`` restrict a backfill to a
+    publication window; each (query, window) keeps its own cursor."""
     adapter: SourceAdapter = (
         registry.get("rae.sources", source)(**(adapter_kwargs or {})) if isinstance(source, str) else source
     )
+    key = query if not (since or until) else f"{query} @[{since or ''}..{until or ''}]"
     cur = s.scalars(
         select(IngestCursor).where(
-            IngestCursor.domain_id == domain.id, IngestCursor.source == adapter.name, IngestCursor.query == query
+            IngestCursor.domain_id == domain.id, IngestCursor.source == adapter.name, IngestCursor.query == key
         )
     ).first()
     if cur is None:
-        cur = IngestCursor(domain_id=domain.id, source=adapter.name, query=query, state={})
+        cur = IngestCursor(domain_id=domain.id, source=adapter.name, query=key, state={})
         s.add(cur)
         s.flush()
     state = dict(cur.state or {})
-    since: date | None = None
     if mode == "update":
         if state.get("latest_date"):
-            since = date.fromisoformat(state["latest_date"]) - timedelta(days=3)
+            since = max(since or date.min, date.fromisoformat(state["latest_date"]) - timedelta(days=3))
         cursor = None
     else:
         if state.get("backfill_done"):
@@ -103,8 +107,11 @@ def ingest(
     stats = IngestStats()
     latest = date.fromisoformat(state["latest_date"]) if state.get("latest_date") else None
     while stats.fetched < max_papers:
-        page = adapter.fetch_page(query, cursor, min(page_size, max_papers - stats.fetched), since=since)
+        page = adapter.fetch_page(query, cursor, min(page_size, max_papers - stats.fetched), since=since, until=until)
         stats.pages += 1
+        if page.total is not None:
+            stats.source_total = page.total
+            state["source_total"] = page.total
         if not page.papers:
             if mode == "backfill":
                 state["backfill_done"] = True

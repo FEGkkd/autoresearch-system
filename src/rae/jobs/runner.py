@@ -148,7 +148,8 @@ def _ingest(ctx: JobContext) -> dict:
     p = ctx.params
     with session_scope() as s:
         st = ingest(s, s.get(Domain, p["domain_id"]), p["source"], p["query"], p.get("max_papers", 200),
-                    p.get("mode", "backfill"), p.get("page_size", 100))
+                    p.get("mode", "backfill"), p.get("page_size", 100), since=_d(p.get("since")),
+                    until=_d(p.get("until")))
     return st.__dict__
 
 
@@ -227,7 +228,7 @@ def _pipeline(ctx: JobContext) -> dict:
         ctx.progress(step=step)
         with session_scope() as s:
             st = ingest(s, s.get(Domain, did), src["source"], src["query"], src.get("max_papers", 200),
-                        src.get("mode", "backfill"))
+                        src.get("mode", "backfill"), since=_d(src.get("since")), until=_d(src.get("until")))
         ctx.mark(step, st.__dict__)
     if p.get("fulltext") and not ctx.done("fulltext"):
         from rae.ingest.fulltext import fetch_fulltext

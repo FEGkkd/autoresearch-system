@@ -47,13 +47,15 @@ class SemanticScholarSource:
         key = get_settings().semantic_scholar_api_key
         self.http = http or CachedHttp(min_interval_s=1.1, headers={"x-api-key": key} if key else None)
 
-    def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None) -> FetchPage:
+    def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
+                   until: date | None = None) -> FetchPage:
+        """``query`` uses S2 bulk syntax: ``+`` AND, ``|`` OR, ``-`` NOT, "phrases", ``word*`` prefix."""
         params: dict[str, Any] = {"query": query, "fields": FIELDS, "sort": "publicationDate:desc"}
-        if since:
-            params["publicationDateOrYear"] = f"{since.isoformat()}:"
+        if since or until:
+            params["publicationDateOrYear"] = f"{since.isoformat() if since else ''}:{until.isoformat() if until else ''}"
         if cursor and cursor.get("token"):
             params["token"] = cursor["token"]
         data = self.http.get_json(API, params)
         papers = [p for p in (parse_paper(x) for x in data.get("data") or []) if p]  # bulk pages are fixed-size
         tok = data.get("token")
-        return FetchPage(papers=papers, next_cursor={"token": tok} if tok and papers else None)
+        return FetchPage(papers=papers, next_cursor={"token": tok} if tok and papers else None, total=data.get("total"))
