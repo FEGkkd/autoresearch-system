@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Research Alpha Engine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg:#1d2330; --muted:#667085; --line:#e4e7ec; --accent:#2f5bd3; --warn:#b54708; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: var(--fg); margin: 0; }
+  header { padding: 12px 20px; border-bottom: 1px solid var(--line); display:flex; gap:16px; align-items:center; }
+  header h1 { font-size: 17px; margin: 0; }
+  #banner { padding: 4px 10px; border-radius: 4px; font-size: 12px; }
+  .demo { background:#fff4e5; color: var(--warn); } .real { background:#ecfdf3; color:#067647; }
+  main { padding: 16px 20px; display:grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  section { border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow:auto; max-height: 520px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align:left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  select, button { font: inherit; padding: 3px 6px; }
+  .muted { color: var(--muted); } .tag { font-size: 11px; padding: 1px 5px; border-radius: 3px; background:#eef2ff; }
+  .cell0 { background:#fff4e5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Research Alpha Engine</h1><span id="banner"></span>
+  <label>领域 <select id="domain"></select></label>
+  <label>快照 <select id="snapshot"></select></label>
+  <a href="/docs" target="_blank">API 文档</a>
+</header>
+<main>
+  <section class="wide"><h2>选题排行榜（去重后，按总分）</h2><div id="board" class="muted">选择领域与快照</div></section>
+  <section><h2>科研范式</h2><div id="paradigms"></div></section>
+  <section><h2>研究空白矩阵（方法 × 问题，0 = 尚无论文）</h2><div id="gaps"></div></section>
+  <section><h2>发现（矛盾 / 机制缺失 / 空白）</h2><div id="findings"></div></section>
+  <section><h2>回测</h2><div id="backtests"></div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = (p) => fetch('/api' + p).then(r => r.json());
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const f2 = (x) => x == null ? '' : Number(x).toFixed(3);
+
+async function init() {
+  const info = await api('/info');
+  const b = $('banner'); b.textContent = info.mode_banner; b.className = info.mode;
+  const doms = await api('/domains');
+  $('domain').innerHTML = doms.map(d => `<option value="${d.id}">${esc(d.name)} (${d.n_papers})</option>`).join('');
+  $('domain').onchange = loadDomain; $('snapshot').onchange = loadSnapshot;
+  if (doms.length) loadDomain();
+}
+async function loadDomain() {
+  const snaps = await api(`/domains/${$('domain').value}/snapshots`);
+  $('snapshot').innerHTML = snaps.map(s => `<option value="${s.id}">#${s.id} ${s.kind}${s.cutoff_date ? ' < ' + s.cutoff_date : ''} (${s.status})</option>`).join('');
+  const bts = await api(`/backtests?domain_id=${$('domain').value}`);
+  $('backtests').innerHTML = bts.length ? `<table><tr><th>截止</th><th>候选</th><th>基准率</th><th>AUC 模型</th><th>P@25 模型</th><th>P@25 随机</th></tr>` +
+    bts.map(r => { const m = r.metrics || {}; return `<tr><td>${r.cutoff_date}</td><td class=num>${m.n_candidates ?? ''}</td><td class=num>${f2(m.base_rate)}</td><td class=num>${f2(m.auc?.model)}</td><td class=num>${f2(m.model?.['p@25'])}</td><td class=num>${f2(m.random?.['p@25'])}</td></tr>`}).join('') + '</table>' : '<span class=muted>暂无回测</span>';
+  if (snaps.length) loadSnapshot();
+}
+async function loadSnapshot() {
+  const sid = $('snapshot').value;
+  const board = await api(`/snapshots/${sid}/leaderboard?limit=40`);
+  $('board').innerHTML = `<table><tr><th>#</th><th>选题</th><th>类型</th><th>总分</th><th>置信度</th><th>新颖</th><th>合理</th><th>势头</th><th>可行</th><th>影响</th><th>低竞争</th><th>帕累托层</th></tr>` +
+    board.map(t => `<tr><td>${t.rank ?? ''}</td><td><a href="/api/topics/${t.id}" target=_blank>${esc(t.title)}</a></td><td><span class=tag>${t.kind}</span></td><td class=num>${f2(t.total_score)}</td><td class=num>${f2(t.confidence)}</td>` +
+      ['novelty','plausibility','momentum','feasibility','impact','low_competition'].map(k => `<td class=num>${f2(t.scores?.[k])}</td>`).join('') + `<td class=num>${t.pareto_rank ?? ''}</td></tr>`).join('') + '</table>';
+  const pars = await api(`/snapshots/${sid}/paradigms`);
+  $('paradigms').innerHTML = '<table><tr><th>层级</th><th>范式</th><th>论文数</th></tr>' +
+    pars.filter(p => p.status === 'active').map(p => `<tr><td>${p.level === 0 ? '家族' : '范式'}</td><td>${p.level === 1 ? '&nbsp;&nbsp;' : ''}<a href="/api/paradigms/${p.id}/papers" target=_blank>${esc(p.label)}</a> <span class=muted>${esc((p.top_terms||[]).slice(0,4).join(', '))}</span></td><td class=num>${p.size}</td></tr>`).join('') + '</table>';
+  const g = await api(`/snapshots/${sid}/gap-matrix?top=12`);
+  $('gaps').innerHTML = g.rows?.length ? '<table><tr><th></th>' + g.cols.map(c => `<th title="${esc(c.name)}">${esc(c.name.slice(0, 14))}</th>`).join('') + '</tr>' +
+    g.rows.map((r, i) => `<tr><th>${esc(r.name)}</th>` + g.counts[i].map(v => `<td class="num ${v === 0 ? 'cell0' : ''}">${v}</td>`).join('') + '</tr>').join('') + '</table>' : '';
+  const fs = await api(`/snapshots/${sid}/findings?limit=30`);
+  $('findings').innerHTML = '<table>' + fs.map(f => `<tr><td><span class=tag>${f.kind}</span></td><td>${esc(f.description)}</td></tr>`).join('') + '</table>';
+}
+init();
+</script>
+</body>
+</html>

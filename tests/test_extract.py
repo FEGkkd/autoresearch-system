@@ -1,0 +1,106 @@
+import json
+
+from sqlalchemy import select
+
+from rae.db.models import Element, Paper, PaperExtraction
+from rae.extract.llm_extractor import LLMExtractor
+from rae.extract.rule_extractor import RuleExtractor, find_acronyms
+from rae.extract.schema import ExtractedElement, PaperText
+from rae.extract.service import run_extraction
+from rae.ingest.service import IngestStats, get_or_create_domain, upsert_paper
+from rae.llm.client import LLMClient
+from rae.llm.providers import LLMResult
+
+ABS = ("Dexterous manipulation of deformable objects remains challenging due to the sim-to-real gap. "
+       "We propose DexDiff, a diffusion policy trained with reinforcement learning (RL) and domain randomization. "
+       "We evaluate on the YCB benchmark and a real Allegro hand. Results show that DexDiff improves success "
+       "rate by 20%. We prove a convergence guarantee for the policy update.")
+P = PaperText(1, "[DEMO] Diffusion Policy for Dexterous In-Hand Manipulation", ABS)
+
+
+def test_rule_extractor_evidence_is_verbatim():
+    els = RuleExtractor().extract(P)
+    assert els
+    for e in els:
+        src = P.fields()[e.field]
+        assert src[e.char_start : e.char_end] == e.evidence
+        if e.type != "conclusion":
+            assert e.text.lower() in e.evidence.lower()
+    got = {(e.type, e.text.lower()) for e in els}
+    for exp in [("method", "diffusion policy"), ("problem", "sim-to-real gap"), ("dataset", "ycb benchmark"),
+                ("variable", "success rate"), ("theory", "convergence guarantee"), ("method", "domain randomization"),
+                ("method", "reinforcement learning")]:
+        assert exp in got, exp
+    assert not any(e.text == "DEMO" for e in els)  # leading tags are ignored
+    concl = [e for e in els if e.type == "conclusion"]
+    assert concl and concl[0].polarity == 1
+
+
+def test_acronyms():
+    assert find_acronyms("trained with reinforcement learning (RL) and model predictive control (MPC)") == {
+        "RL": "reinforcement learning", "MPC": "model predictive control"}
+
+
+def test_verify_rejects_tampered_evidence():
+    e = ExtractedElement("method", "diffusion policy", "a diffusion policy", "abstract", 0, 18)
+    assert not e.verify(P)
+
+
+class FakeProvider:
+    name = "fake"
+    model = "fake-1"
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.n = 0
+
+    def complete_json(self, system, prompt, schema, max_tokens):
+        self.n += 1
+        return LLMResult(json.dumps(self.payload), 1000, 200, self.model)
+
+
+def test_llm_extractor_drops_hallucinated_quotes():
+    payload = {"elements": [
+        {"type": "method", "name": "DexDiff", "evidence_quote": "We propose DexDiff, a diffusion policy", "polarity": 0},
+        {"type": "dataset", "name": "ImageNet", "evidence_quote": "We evaluate on ImageNet.", "polarity": 0},  # not in text
+        {"type": "method", "name": "transformer", "evidence_quote": "We propose DexDiff", "polarity": 0},  # name not in quote
+    ]}
+    ex = LLMExtractor(LLMClient(provider=FakeProvider(payload), budget_usd=1.0))
+    out = ex.extract(P)
+    assert [e.text for e in out] == ["DexDiff"]
+    assert ex.rejected_by_paper[1] == 2
+
+
+def test_extraction_service_is_incremental(db):
+    d = get_or_create_domain(db, "t")
+    from rae.sources.base import RawPaper
+
+    for i in range(3):
+        upsert_paper(db, d, RawPaper("x", f"s{i}", f"Test paper {i} on diffusion policy", ABS), IngestStats())
+    db.commit()
+    st1 = run_extraction(db, d.id, "rule")
+    st2 = run_extraction(db, d.id, "rule")
+    assert st1["papers"] == 3 and st2["papers"] == 0
+    assert db.scalars(select(PaperExtraction)).all()
+    for e in db.scalars(select(Element)):
+        p = db.get(Paper, e.paper_id)
+        src = {"title": p.title, "abstract": p.abstract}[e.field]
+        assert src[e.char_start : e.char_end] == e.evidence
+
+
+def test_extraction_failure_is_recorded(db):
+    d = get_or_create_domain(db, "t")
+    from rae.sources.base import RawPaper
+
+    upsert_paper(db, d, RawPaper("x", "s1", "Test paper", ABS), IngestStats())
+    db.commit()
+
+    class Boom:
+        name, version = "boom", "1"
+
+        def extract(self, p):
+            raise RuntimeError("boom")
+
+    st = run_extraction(db, d.id, Boom())
+    assert st["failed"] == 1
+    assert db.scalars(select(PaperExtraction)).one().status == "failed"

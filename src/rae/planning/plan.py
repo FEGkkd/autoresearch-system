@@ -1,0 +1,145 @@
+"""Research plans and minimal validation experiments for high-scoring topics.
+
+The deterministic planner assembles the plan from the corpus: background papers, baselines, datasets and
+metrics are all real items connected to the topic's components in the knowledge graph. An optional LLM pass
+rewrites the narrative but may only cite paper ids it was given (anything else is stripped)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from rae.core.corpus import CorpusView
+from rae.db.models import Paper, ResearchPlan, Snapshot, Topic
+from rae.llm.client import LLMClient
+from rae.llm.providers import LLMUnavailable
+
+
+def _paper_ref(s: Session, pid: int) -> dict[str, Any]:
+    p = s.get(Paper, pid)
+    return {"paper_id": pid, "title": p.title, "year": p.year, "url": p.url, "doi": p.doi, "is_demo": p.is_demo}
+
+
+def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int], k: int) -> list[tuple[int, int]]:
+    papers: set[int] = set()
+    for c in cids:
+        papers |= view.concept_papers.get(c, set())
+    counts: dict[int, int] = {}
+    for pid in papers:
+        for c in view.paper_concepts.get(pid, ()):
+            if c not in exclude and view.type_of(c) == type_:
+                counts[c] = counts.get(c, 0) + 1
+    return sorted(counts.items(), key=lambda x: -x[1])[:k]
+
+
+def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, Any]:
+    comps = topic.components
+    cids = [c["concept_id"] for c in comps]
+    by_type: dict[str, list[dict]] = {}
+    for c in comps:
+        by_type.setdefault(c["type"], []).append(c)
+    problems = [c["concept_id"] for c in by_type.get("problem", [])] or cids
+    methods = [c["concept_id"] for c in by_type.get("method", [])]
+    exclude = set(cids)
+    baselines = _neighbours(view, problems, "method", exclude, 5)
+    datasets = _neighbours(view, problems, "dataset", exclude, 5)
+    metrics = _neighbours(view, problems + methods, "variable", exclude, 5)
+    theories = _neighbours(view, methods or cids, "theory", exclude, 3)
+    background = []
+    for c in cids:
+        for pid in (topic.evidence or {}).get("component_papers", {}).get(str(c), [])[:3]:
+            if pid in view.papers:
+                background.append(_paper_ref(s, pid))
+    feats = topic.features or {}
+    risks = []
+    if feats.get("n_datasets", 0) < 1:
+        risks.append("No dataset/benchmark is linked to the target problem in the corpus; data collection may be needed.")
+    if feats.get("recent_competitors", 0) >= 3:
+        risks.append(f"{int(feats['recent_competitors'])} recent papers combine the method with closely related problems (competition).")
+    if feats.get("plausibility", 0) < 0.2:
+        risks.append("Weak structural evidence that the components fit together; treat as exploratory.")
+    if (topic.confidence or 0) < 0.4:
+        risks.append("Low confidence: components are thinly supported in the extracted corpus.")
+    name = lambda x: view.name(x)  # noqa: E731
+    d0 = name(datasets[0][0]) if datasets else "a small self-collected dataset"
+    m0 = name(metrics[0][0]) if metrics else "task success rate"
+    b = [name(x) for x, _ in baselines[:2]] or ["the strongest method in the background papers"]
+    mvx = {
+        "goal": f"Falsify or support the core hypothesis of '{topic.title}' with the smallest credible experiment.",
+        "setup": f"Implement {', '.join(c['name'] for c in by_type.get('method', [])) or 'the proposed approach'} "
+                 f"on {d0}.",
+        "baselines": b,
+        "primary_metric": m0,
+        "ablation": "Remove the transferred component (revert to the baseline pipeline) and compare.",
+        "success_criterion": f"Statistically meaningful improvement in {m0} over {b[0]} across >= 3 seeds.",
+        "kill_criterion": f"No improvement in {m0} over {b[0]} after the minimal experiment -> deprioritise.",
+    }
+    return {
+        "title": topic.title,
+        "hypothesis": topic.statement,
+        "components": comps,
+        "background_papers": background,
+        "baselines": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in baselines],
+        "datasets": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in datasets],
+        "metrics": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in metrics],
+        "theory_tools": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in theories],
+        "minimal_validation_experiment": mvx,
+        "risks": risks,
+        "score_basis": {"total_score": topic.total_score, "confidence": topic.confidence, "features": feats},
+        "provenance": "deterministic: all items are drawn from the snapshot's corpus and knowledge graph",
+    }
+
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "motivation": {"type": "string"},
+        "research_questions": {"type": "array", "items": {"type": "string"}},
+        "approach": {"type": "string"},
+        "experiment_steps": {"type": "array", "items": {"type": "string"}},
+        "expected_risks": {"type": "array", "items": {"type": "string"}},
+        "cited_paper_ids": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["motivation", "research_questions", "approach", "experiment_steps", "expected_risks",
+                 "cited_paper_ids"],
+    "additionalProperties": False,
+}
+
+
+def llm_refine(plan: dict[str, Any], llm: LLMClient) -> dict[str, Any]:
+    allowed = {p["paper_id"] for p in plan["background_papers"]}
+    prompt = (
+        "Refine this research plan into a concise, rigorous proposal. Use ONLY the information given. "
+        "You may cite only the paper_ids listed under background_papers. Do not invent results, numbers, "
+        "datasets or citations.\n\n" + __import__("json").dumps(plan, default=str)[:30000]
+    )
+    out = llm.complete_json("plan", "You are a careful research advisor.", prompt, PLAN_SCHEMA)
+    cited = [i for i in out.get("cited_paper_ids", []) if i in allowed]
+    dropped = [i for i in out.get("cited_paper_ids", []) if i not in allowed]
+    out["cited_paper_ids"] = cited
+    if dropped:
+        out["dropped_unverified_citations"] = dropped
+    return out
+
+
+def make_plan(s: Session, topic_id: int, use_llm: bool = False, llm: LLMClient | None = None) -> ResearchPlan:
+    topic = s.get(Topic, topic_id)
+    if topic is None:
+        raise ValueError("topic not found")
+    snap = s.get(Snapshot, topic.snapshot_id)
+    view = CorpusView.load(s, snap.domain_id, cutoff=snap.cutoff_date)
+    content = deterministic_plan(s, topic, view)
+    generator = "deterministic"
+    if use_llm:
+        llm = llm or LLMClient()
+        try:
+            content["llm_refinement"] = llm_refine(content, llm)
+            generator = f"deterministic+llm:{llm.provider.model}"
+        except LLMUnavailable as e:
+            content["llm_refinement"] = {"skipped": str(e)}
+    plan = ResearchPlan(topic_id=topic.id, generator=generator, content=content)
+    s.add(plan)
+    topic.tier = max(topic.tier, 4)
+    s.commit()
+    return plan

@@ -1,0 +1,43 @@
+# Real-data deployment: API + PostgreSQL.
+#   docker compose up -d --build
+#   open http://localhost:8000  (API docs: /docs)
+# Demo deployment (synthetic data, clearly labelled):
+#   RAE_MODE=demo docker compose up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rae
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rae}
+      POSTGRES_DB: rae
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rae"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RAE_MODE: ${RAE_MODE:-real}
+      RAE_DATABASE_URL: postgresql+psycopg://rae:${POSTGRES_PASSWORD:-rae}@db:5432/rae
+      RAE_LLM_PROVIDER: ${RAE_LLM_PROVIDER:-none}
+      RAE_LLM_MODEL: ${RAE_LLM_MODEL:-claude-opus-5-5}
+      RAE_LLM_BASE_URL: ${RAE_LLM_BASE_URL:-}
+      RAE_LLM_BUDGET_USD: ${RAE_LLM_BUDGET_USD:-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RAE_CONTACT_EMAIL: ${RAE_CONTACT_EMAIL:-}
+      RAE_SEMANTIC_SCHOLAR_API_KEY: ${RAE_SEMANTIC_SCHOLAR_API_KEY:-}
+      RAE_OPENALEX_API_KEY: ${RAE_OPENALEX_API_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/data
+
+volumes:
+  pgdata:
+  data:

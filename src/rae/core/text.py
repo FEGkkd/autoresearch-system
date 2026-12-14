@@ -1,0 +1,165 @@
+"""Deterministic text utilities: normalisation, sentence splitting, SimHash, phrase candidates."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator
+
+STOPWORDS = frozenset(
+    """a an the and or of for to in on at by with from into via over under between among within without
+    is are was were be been being this that these those it its we our us they their them which who whom
+    whose what when where why how as than then also such can could may might will would shall should do
+    does did done not no nor but if while both either neither each every all any some more most less least
+    very much many few new novel propose proposed present presents presented paper approach method methods
+    work study show shows shown demonstrate demonstrates results result using use used based towards toward
+    via et al i e g ie eg one two three first second third further however thus therefore here there
+    across about up down out off only own same so too just over again once since until because during before
+    after above below through upon whether among against per etc""".split()
+)
+
+_VERB_STEMS = """improve increase reduce decrease achieve outperform enable show demonstrate require learn train
+evaluate propose present remain lead allow provide yield introduce develop design leverage exploit combine
+generate produce predict enhance surpass exceed boost fail degrade struggle suffer address tackle solve
+consider study investigate explore apply obtain compute estimate perform make take enable support capture
+transfer adapt generalize scale operate deploy run reach attain match lack need suggest indicate reveal
+observe find prove derive validate verify extend integrate employ adopt rely bridge mitigate
+alleviate""".split()
+VERBS = frozenset(
+    {v for st in _VERB_STEMS for v in (st, st + "s", st + "d", st + "ed", st + "es", st + "ing",
+                                         (st[:-1] + "ing") if st.endswith("e") else st + "ing")}
+    | {"is", "are", "was", "were", "has", "have", "had", "can", "achieves", "found", "shown", "made", "taken",
+       "led", "run", "ran", "built", "trained", "learned", "learnt", "outperforms"}
+)
+NOUN_GERUNDS = frozenset("""learning training planning modeling modelling sampling matching grasping tracking
+mapping reasoning pretraining scaling computing transferring generating""".split())
+PHRASE_BREAK = (STOPWORDS | VERBS) - NOUN_GERUNDS
+
+_ws = re.compile(r"\s+")
+_nonword = re.compile(r"[^a-z0-9\- ]+")
+_sent_split = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
+
+
+def normalize_ws(s: str) -> str:
+    return _ws.sub(" ", s or "").strip()
+
+
+def normalize_title(title: str) -> str:
+    """Aggressive normalisation for duplicate detection."""
+    t = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode()
+    t = t.lower()
+    t = re.sub(r"\$[^$]*\$", " ", t)  # strip inline LaTeX
+    t = _nonword.sub(" ", t.replace("-", " "))
+    return _ws.sub(" ", t).strip()[:500]
+
+
+def tokenize(s: str) -> list[str]:
+    return [w for w in _nonword.sub(" ", (s or "").lower().replace("-", " ")).split() if w]
+
+
+def content_tokens(s: str) -> list[str]:
+    return [w for w in tokenize(s) if w not in STOPWORDS and len(w) > 1 and not w.isdigit()]
+
+
+def singularize(w: str) -> str:
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 4 and w.endswith(("sses", "shes", "ches", "xes")):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is", "os")):
+        return w[:-1]
+    return w
+
+
+LEADING_MODIFIERS = frozenset("""real novel new various different several existing standard typical challenging
+complex diverse general generic proposed simple efficient effective robust accurate prior previous current
+recent modern conventional traditional classical popular common unknown unseen given specific
+physical""".split())
+
+
+def canonical_key(phrase: str) -> str:
+    """Canonical concept key: lowercase, ascii, singularised content words (order kept)."""
+    toks = [singularize(t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
+    toks = [t for t in toks if t not in STOPWORDS or t in {"of"}]
+    while toks and (toks[0] in STOPWORDS or (toks[0] in LEADING_MODIFIERS and len(toks) > 1)):
+        toks.pop(0)
+    while toks and toks[-1] in STOPWORDS:
+        toks.pop()
+    return " ".join(toks)[:250]
+
+
+def split_sentences(text: str) -> list[tuple[int, int, str]]:
+    """Return (start, end, sentence) spans over the ORIGINAL text so evidence offsets are exact."""
+    out: list[tuple[int, int, str]] = []
+    if not text:
+        return out
+    pos = 0
+    for m in _sent_split.finditer(text):
+        seg = text[pos : m.start()]
+        if seg.strip():
+            lead = len(seg) - len(seg.lstrip())
+            out.append((pos + lead, m.start(), seg.strip()))
+        pos = m.end()
+    seg = text[pos:]
+    if seg.strip():
+        lead = len(seg) - len(seg.lstrip())
+        out.append((pos + lead, pos + lead + len(seg.strip()), seg.strip()))
+    return out
+
+
+def _h64(token: str) -> int:
+    return int.from_bytes(hashlib.blake2b(token.encode(), digest_size=8).digest(), "big")
+
+
+def simhash(text: str, ngram: int = 2) -> int:
+    """64-bit SimHash over word n-grams. Returned as signed int64 so it fits a BIGINT column."""
+    toks = content_tokens(text)
+    feats: Iterable[str] = (
+        [" ".join(toks[i : i + ngram]) for i in range(max(1, len(toks) - ngram + 1))] if toks else []
+    )
+    v = [0] * 64
+    n = 0
+    for f in feats:
+        n += 1
+        h = _h64(f)
+        for i in range(64):
+            v[i] += 1 if (h >> i) & 1 else -1
+    if n == 0:
+        return 0
+    x = 0
+    for i in range(64):
+        if v[i] > 0:
+            x |= 1 << i
+    return x - (1 << 64) if x >= (1 << 63) else x
+
+
+def hamming(a: int, b: int) -> int:
+    return bin((a ^ b) & ((1 << 64) - 1)).count("1")
+
+
+def stable_hash(*parts: object, n: int = 16) -> str:
+    h = hashlib.sha256("\x1f".join(str(p) for p in parts).encode()).hexdigest()
+    return h[:n]
+
+
+_phrase_break = re.compile(r"[,;:()\[\]{}\"“”]|(?<!\w)-(?!\w)|\s(?:and|or|but|while|which|that|whereas)\s", re.I)
+
+
+def candidate_phrases(sentence: str, max_words: int = 5) -> Iterator[tuple[int, int, str]]:
+    """RAKE-style candidate keyphrases with exact offsets inside ``sentence``."""
+    for chunk_m in re.finditer(r"[^,;:()\[\]{}\"]+", sentence):
+        chunk = chunk_m.group(0)
+        base = chunk_m.start()
+        words = list(re.finditer(r"[A-Za-z][A-Za-z0-9\-]*", chunk))
+        run: list[re.Match[str]] = []
+        for w in words + [None]:  # type: ignore[list-item]
+            if w is not None and w.group(0).lower() not in PHRASE_BREAK:
+                run.append(w)
+                continue
+            if run:
+                for i in range(0, len(run), max_words):
+                    part = run[i : i + max_words]
+                    s, e = part[0].start(), part[-1].end()
+                    yield base + s, base + e, chunk[s:e]
+                run = []
