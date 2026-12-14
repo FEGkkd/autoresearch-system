@@ -67,8 +67,11 @@ def parse_work(w: dict[str, Any]) -> RawPaper | None:
 class OpenAlexSource:
     name = "openalex"
 
-    def __init__(self, http: CachedHttp | None = None) -> None:
+    def __init__(self, http: CachedHttp | None = None, extra_filter: str | None = None) -> None:
+        """``extra_filter``: raw OpenAlex filter appended to the query, e.g.
+        ``primary_topic.field.id:17|22`` (Computer Science | Engineering)."""
         self.http = http or CachedHttp(min_interval_s=0.15)
+        self.extra_filter = extra_filter
 
     def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
                    until: date | None = None) -> FetchPage:
@@ -79,6 +82,8 @@ class OpenAlexSource:
             filters.append(f"from_publication_date:{since.isoformat()}")
         if until:
             filters.append(f"to_publication_date:{until.isoformat()}")
+        if self.extra_filter:
+            filters.append(self.extra_filter)
         params: dict[str, Any] = {
             "search": query,
             "filter": ",".join(filters),

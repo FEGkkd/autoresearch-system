@@ -142,3 +142,22 @@ def test_window_params_openalex_s2():
     SemanticScholarSource(CachedHttp(transport=httpx.MockTransport(s2), use_cache=False)).fetch_page(
         "dexterous", None, 10, since=date(2025, 1, 1), until=date(2026, 12, 31))
     assert seen["s2"]["publicationDateOrYear"] == "2025-01-01:2026-12-31"
+
+
+def test_source_field_filters():
+    seen = {}
+
+    def oa(req):
+        seen["oa"] = dict(req.url.params)
+        return httpx.Response(200, content=(FX / "openalex_page.json").read_bytes())
+
+    def s2(req):
+        seen["s2"] = dict(req.url.params)
+        return httpx.Response(200, content=(FX / "s2_page.json").read_bytes())
+
+    OpenAlexSource(CachedHttp(transport=httpx.MockTransport(oa), use_cache=False),
+                   extra_filter="primary_topic.field.id:17|22").fetch_page("x", None, 5)
+    assert seen["oa"]["filter"].endswith("primary_topic.field.id:17|22")
+    SemanticScholarSource(CachedHttp(transport=httpx.MockTransport(s2), use_cache=False),
+                          fields_of_study="Computer Science,Engineering").fetch_page("x", None, 5)
+    assert seen["s2"]["fieldsOfStudy"] == "Computer Science,Engineering"

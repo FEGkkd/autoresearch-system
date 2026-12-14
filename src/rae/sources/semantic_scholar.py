@@ -43,9 +43,11 @@ def parse_paper(p: dict[str, Any]) -> RawPaper | None:
 class SemanticScholarSource:
     name = "semantic_scholar"
 
-    def __init__(self, http: CachedHttp | None = None) -> None:
+    def __init__(self, http: CachedHttp | None = None, fields_of_study: str | None = None) -> None:
+        """``fields_of_study``: e.g. ``Computer Science,Engineering`` to drop unrelated fields."""
         key = get_settings().semantic_scholar_api_key
         self.http = http or CachedHttp(min_interval_s=1.1, headers={"x-api-key": key} if key else None)
+        self.fields_of_study = fields_of_study
 
     def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
                    until: date | None = None) -> FetchPage:
@@ -53,6 +55,8 @@ class SemanticScholarSource:
         params: dict[str, Any] = {"query": query, "fields": FIELDS, "sort": "publicationDate:desc"}
         if since or until:
             params["publicationDateOrYear"] = f"{since.isoformat() if since else ''}:{until.isoformat() if until else ''}"
+        if self.fields_of_study:
+            params["fieldsOfStudy"] = self.fields_of_study
         if cursor and cursor.get("token"):
             params["token"] = cursor["token"]
         data = self.http.get_json(API, params)

@@ -84,6 +84,8 @@ def ingest(
         registry.get("rae.sources", source)(**(adapter_kwargs or {})) if isinstance(source, str) else source
     )
     key = query if not (since or until) else f"{query} @[{since or ''}..{until or ''}]"
+    if adapter_kwargs:
+        key += " " + ",".join(f"{k}={v}" for k, v in sorted(adapter_kwargs.items()) if k != "http")
     cur = s.scalars(
         select(IngestCursor).where(
             IngestCursor.domain_id == domain.id, IngestCursor.source == adapter.name, IngestCursor.query == key

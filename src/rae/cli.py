@@ -61,7 +61,9 @@ def domain_add(name: str, description: str = "", query: list[str] = typer.Option
 def ingest(domain: str, source: str = "arxiv", query: str = typer.Option(..., "--query", "-q"),
            max_papers: int = 200, mode: str = "backfill", page_size: int = 100,
            since: str | None = typer.Option(None, help="YYYY-MM-DD, publication window start"),
-           until: str | None = typer.Option(None, help="YYYY-MM-DD, publication window end (inclusive)")) -> None:
+           until: str | None = typer.Option(None, help="YYYY-MM-DD, publication window end (inclusive)"),
+           opt: list[str] = typer.Option([], help="source option key=value, e.g. extra_filter=primary_topic.field.id:17|22 "
+                                                  "(openalex) or fields_of_study=Computer Science,Engineering (s2)")) -> None:
     """Fetch papers from a real source (arxiv | openalex | semantic_scholar). Re-running resumes."""
     from rae.db.models import Domain
     from rae.ingest.service import ingest as do_ingest
@@ -69,6 +71,7 @@ def ingest(domain: str, source: str = "arxiv", query: str = typer.Option(..., "-
     init_db()
     with session_scope() as s:
         st = do_ingest(s, s.get(Domain, _domain_id(s, domain)), source, query, max_papers, mode, page_size,
+                       adapter_kwargs=dict(o.split("=", 1) for o in opt) or None,
                        since=date.fromisoformat(since) if since else None,
                        until=date.fromisoformat(until) if until else None)
         out = dict(st.__dict__)
