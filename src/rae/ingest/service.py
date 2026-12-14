@@ -37,7 +37,11 @@ class Relevance:
 
         if not terms:
             return None
-        parts = [re.escape(t[:-1]) + r"\w*" if t.endswith("*") else re.escape(t) for t in terms]
+        def one(t: str) -> str:
+            body = re.escape(t[:-1] if t.endswith("*") else t).replace(r"\ ", r"[\s\-]+")  # "robotic hand" ~ "Robotic-Hand"
+            return body + (r"\w*" if t.endswith("*") else "")
+
+        parts = [one(t) for t in terms]
         return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")(?!\w)", re.I)
 
     def __post_init__(self) -> None:

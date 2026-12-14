@@ -87,12 +87,23 @@ GENERIC_TAILS = frozenset("""technique method approach algorithm framework parad
 pipeline methodology""".split())
 
 
+def normalized_tokens(text: str) -> list[str]:
+    """Token stream on which concept keys are defined (ascii, lower case, singular, no stopwords but "of").
+    Every canonical key is a contiguous run of the normalised tokens of its phrase, so a key can be looked
+    up in the normalised tokens of a whole abstract."""
+    out: list[str] = []
+    for t in tokenize(unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()):
+        for u in ADJ_TO_NOUN.get(t, t).split():
+            u = singularize(u)
+            if u not in STOPWORDS or u == "of":
+                out.append(u)
+    return out
+
+
 def canonical_key(phrase: str) -> str:
     """Canonical concept key: lowercase, ascii, singularised content words (order kept), without leading
     modifiers ("novel", "complex") or generic tails ("techniques", "tasks")."""
-    toks = [ADJ_TO_NOUN.get(t, t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
-    toks = [singularize(t) for t in toks]
-    toks = [t for t in toks if t not in STOPWORDS or t in {"of"}]
+    toks = normalized_tokens(phrase)
     while toks and (toks[0] in STOPWORDS or (toks[0] in LEADING_MODIFIERS and len(toks) > 1)):
         toks.pop(0)
     while toks and toks[-1] in STOPWORDS:

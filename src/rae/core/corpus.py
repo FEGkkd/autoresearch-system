@@ -213,6 +213,67 @@ class CorpusView:
         data = np.ones(len(rows), dtype=np.float32)
         return sparse.csr_matrix((data, (rows, cols)), shape=(len(cids), len(self._pid_index)))
 
+    # ------------------------------------------------------------------ raw-text mentions
+    # Extraction keeps only a few spans per paper, so concept co-occurrence undercounts what papers
+    # actually talk about. "Has anyone combined A and B?" is therefore also checked on the raw title +
+    # abstract: a paper mentions a concept if any surface form of it (its key, or the key of any element
+    # text linked to it in this view) occurs as a run of normalised tokens.
+
+    @cached_property
+    def _token_streams(self) -> dict[int, list[str]]:
+        from rae.core.text import normalized_tokens
+
+        return {pid: normalized_tokens(f"{p.title} . {p.abstract or ''}") for pid, p in self.papers.items()}
+
+    @cached_property
+    def surfaces(self) -> dict[int, set[str]]:
+        from rae.core.text import canonical_key
+
+        out: dict[int, set[str]] = {c: {k} for c, (_, k, _) in self.concepts.items() if k}
+        for e in self.elements:
+            if e.concept_id is not None and e.concept_id in out:
+                k = canonical_key(e.text)
+                if k:
+                    out[e.concept_id].add(k)
+        return out
+
+    def mention_papers(self, cids: list[int], extra: dict[int, set[str]] | None = None) -> dict[int, set[int]]:
+        """Papers whose title/abstract mention each concept (union with the papers it was extracted from).
+        ``extra`` adds surface forms, e.g. names of concepts known only from another view."""
+        cache = self._cache.setdefault("mentions", {})
+        used = self._cache.setdefault("mention_surfaces", {})
+        want = {c: self.surfaces.get(c, set()) | (extra or {}).get(c, set()) for c in cids}
+        todo = [c for c in cids if c not in cache or not want[c] <= used[c]]
+        if todo:
+            index: dict[str, list[int]] = {}
+            for c in todo:
+                used[c] = want[c] | used.get(c, set())
+                for sf in used[c]:
+                    if len(sf) >= 2:
+                        index.setdefault(sf, []).append(c)
+            maxn = min(6, max((len(k.split()) for k in index), default=0))
+            found: dict[int, set[int]] = {c: set(self.concept_papers.get(c, ())) for c in todo}
+            for pid, toks in self._token_streams.items():
+                for n in range(1, maxn + 1):
+                    for i in range(len(toks) - n + 1):
+                        hit = index.get(" ".join(toks[i:i + n]) if n > 1 else toks[i])
+                        if hit:
+                            for c in hit:
+                                found[c].add(pid)
+            cache.update(found)
+        return {c: cache[c] for c in cids}
+
+    def mention_matrix(self, cids: list[int]) -> sparse.csr_matrix:
+        """Sparse |cids| x |papers| binary matrix of raw-text mentions."""
+        m = self.mention_papers(cids)
+        rows, cols = [], []
+        for i, c in enumerate(cids):
+            for pid in m[c]:
+                rows.append(i)
+                cols.append(self._pid_index[pid])
+        return sparse.csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)),
+                                 shape=(len(cids), len(self._pid_index)))
+
     def incidence(self, rows: list[int], cols: list[int]) -> np.ndarray:
         """Dense co-occurrence count matrix |rows| x |cols| (number of papers containing both)."""
         return np.asarray((self.incidence_matrix(rows) @ self.incidence_matrix(cols).T).todense())

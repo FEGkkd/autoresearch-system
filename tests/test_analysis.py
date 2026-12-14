@@ -123,14 +123,23 @@ def test_short_corpus_momentum_and_percentile_plausibility(db, demo_domain):
 def test_field_wide_problem_is_not_paired():
     from types import SimpleNamespace
 
-    from rae.topics.generate import _pairable_problems
+    from rae.topics.generate import _pairable_problems, _specific_methods
 
+    keys = {1: "dexterous manipulation", 2: "generalization", 3: "hand manipulation", 4: "dexterous robot manipulation",
+            5: "contact rich manipulation", 6: "dexterous"}
     sup = {1: 600, 2: 140, 3: 120, 4: 100, 5: 90, 6: 50}
-    ctx = SimpleNamespace(view=SimpleNamespace(papers=range(4500), support=sup), P=list(sup))
+    concepts = {c: ("problem", k, k) for c, k in keys.items()}
+    concepts.update({10: ("method", "manipulation policy", ""), 11: ("method", "diffusion policy", ""),
+                     12: ("method", "learning dexterous manipulation", "")})
+    view = SimpleNamespace(papers=range(4500), support=sup, concepts=concepts)
+    ctx = SimpleNamespace(view=view, P=list(sup), M=[10, 11, 12])
     ok = _pairable_problems(ctx, GenerationConfig())
-    assert list(ok) == [False, True, True, True, True, True]
+    # the field itself, and problems made only of field words + filler, are not paired
+    assert list(ok) == [False, True, True, False, True, False]
+    assert list(_specific_methods(ctx, GenerationConfig())) == [False, True, False]
     sup2 = {1: 100, 2: 90, 3: 80, 4: 60, 5: 50}  # no outlier (demo-like): keep everything
-    ctx2 = SimpleNamespace(view=SimpleNamespace(papers=range(600), support=sup2), P=list(sup2))
+    view2 = SimpleNamespace(papers=range(600), support=sup2, concepts=concepts)
+    ctx2 = SimpleNamespace(view=view2, P=list(sup2))
     assert _pairable_problems(ctx2, GenerationConfig()).all()
 
 
@@ -144,3 +153,24 @@ def test_lexical_relatives_lower_novelty():
     v = SimpleNamespace(concepts={c: ("method", k, k) for c, k in names.items()})
     rel = _lexical_relatives(v, [1, 2, 3, 4, 5])
     assert set(rel[0]) == {1, 2} and 0 in rel[1] and 3 not in rel
+
+
+def test_raw_text_co_mentions_count_as_done(db, demo_domain):
+    """A pair that extraction never linked but whose words co-occur in a title/abstract is not 'new'."""
+    from rae.ingest.service import IngestStats, upsert_paper
+    from rae.scoring.features import FeatureContext
+    from rae.sources.base import RawPaper
+
+    v0 = CorpusView.load(db, demo_domain.id)
+    ctx0 = FeatureContext(v0, 3)
+    i, j = np.argwhere((ctx0.C_MP == 0) & (ctx0.T_MP == 0) & (ctx0.plaus > 0))[0]
+    m, p = v0.name(ctx0.M[i]), v0.name(ctx0.P[j])
+    upsert_paper(db, demo_domain, RawPaper("demo", "demo:mention", "[DEMO] A short note",
+                                           f"In passing we remark that {m} might matter for {p}.",
+                                           published_date=v0.max_date), IngestStats(), is_demo=True)
+    db.commit()
+    v1 = CorpusView.load(db, demo_domain.id)  # the new paper has no extracted elements at all
+    ctx1 = FeatureContext(v1, 3)
+    assert ctx1.C_MP[i, j] == 0 and ctx1.T_MP[i, j] >= 1
+    f = ctx1.features("method_problem", [ctx0.M[i], ctx0.P[j]])
+    assert f["cooc_all"] == 0 and f["cooc_text"] >= 1 and f["novelty"] < 0.6

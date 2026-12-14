@@ -10,7 +10,7 @@ Tested on the 2025-01 … 2026-12 window (5,834 papers, 97.7 % mention a query t
 - **OpenAlex `search=` is full-text search** → most hits are off-topic. The adapter now uses
   `title_and_abstract.search`. Without `RAE_OPENALEX_API_KEY` it pages with `page=` (≤ 10,000 hits per query;
   split long windows into quarters).
-- **"multi-finger"** also matches GaN HEMT transistor layouts; **"dexterity"** matches surgery/rehabilitation.
+- **"multi-finger"** also matches GaN HEMT / MOSFET / HBT transistor and power-amplifier layouts; **"dexterity"** matches surgery/rehabilitation.
   The relevance rule below removes those.
 - **Do not require a context word for unambiguous terms.** A strict `--context` check dropped real
   dexterous-hand papers whose abstract never says hand/finger/grasp (e.g. dexterous piano playing). Terms
@@ -34,7 +34,8 @@ rae domain-relevance "$D" \
   --context "hand*" --context "finger*" --context "grasp*" --context "manipulat*" --context gripper* \
   --strong dexterous --strong "in-hand manipulation" --strong "in-hand reorientation" \
   --strong "multi-fingered hand*" --strong "Allegro hand" --strong "LEAP Hand" --strong "Shadow Hand" \
-  --exclude HEMT --exclude transistor* --exclude wellbore --exclude "hydraulic fracturing" \
+  --exclude HEMT --exclude transistor* --exclude MOSFET* --exclude "power amplifier*" --exclude "gate layout" \
+  --exclude HBT* --exclude DHBT* --exclude wellbore --exclude "hydraulic fracturing" \
   --dry-run   # then the same command with --apply
 
 Q='all:dexterous OR all:dexterity OR all:"multi-fingered" OR all:multifingered OR all:"multi-finger" OR all:"in-hand manipulation" OR all:"in-hand reorientation" OR all:"in-hand rotation" OR all:"robotic hand" OR all:"robot hand" OR all:"robotic hands" OR all:"robot hands" OR all:"anthropomorphic hand" OR all:"humanoid hand" OR all:"five-fingered" OR all:"Shadow Hand" OR all:"Allegro hand" OR all:"LEAP hand" OR all:"prosthetic hand" OR all:"hand retargeting" OR all:"dexterous hand"'

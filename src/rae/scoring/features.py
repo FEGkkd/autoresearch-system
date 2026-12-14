@@ -76,6 +76,17 @@ class FeatureContext:
         self.windows["competition_days"] = comp_days
         comp_recent = v.recent_papers(comp_days)
         self.C_MP_recent = self._restricted_incidence(comp_recent)
+        # raw-text co-mentions (title + abstract): the honest answer to "has anyone combined them yet?"
+        if self.M and self.P:
+            TM, TP = v.mention_matrix(self.M), v.mention_matrix(self.P)
+            self.T_MP = np.asarray((TM @ TP.T).todense())
+            cols = np.zeros(len(v._pid_index), dtype=np.float32)
+            for pid in comp_recent:
+                cols[v._pid_index[pid]] = 1.0
+            self.T_MP_recent = np.asarray((TM.multiply(cols[None, :]) @ TP.T).todense())
+        else:
+            self.T_MP = np.zeros((len(self.M), len(self.P)))
+            self.T_MP_recent = self.T_MP
         self.max_sup_P = max([v.support[c] for c in self.P], default=1)
         self.max_sup_O = max([v.support[c] for c in self.O], default=1)
         self.ndata_P = (self.C_PD > 0).sum(axis=1) if self.C_PD.size else np.zeros(len(self.P))
@@ -106,6 +117,8 @@ class FeatureContext:
         cooc_all = len(v.cooc(*comps)) if comps else 0
         sup = [v.support[c] for c in comps]
         f: dict[str, float] = {"cooc_all": cooc_all, "min_support": min(sup) if sup else 0}
+        # papers whose title/abstract mention every component (extraction misses many of them)
+        f["cooc_text"] = float(len(set.intersection(*v.mention_papers(comps).values()))) if comps else 0.0
         # novelty: nobody (or almost nobody) has combined all components yet -- not even under a broader or
         # narrower name ("model-based RL" is not new for a problem that "reinforcement learning" is used on)
         near = 0.0
@@ -113,7 +126,8 @@ class FeatureContext:
             for p in problems:
                 near = max(near, self.near_cooc(m, p))
         f["near_cooc"] = near
-        f["novelty"] = float(np.exp(-cooc_all / 1.5) * np.exp(-near / 4))
+        done = max(cooc_all, f["cooc_text"])
+        f["novelty"] = float(np.exp(-done / 1.5) * np.exp(-near / 4))
         if kind in ("contradiction", "missing_mechanism"):
             f["novelty"] = float(_sat(extra_evidence, 3))  # the open question itself is the novelty
         # plausibility: structural evidence that the components belong together
@@ -145,7 +159,8 @@ class FeatureContext:
             for p in problems:
                 i, j = self.mi[m], self.pi[p]
                 sim = self.S_P[j] >= 0.5
-                comp_raw += float(self.C_MP_recent[i, j] + self.C_MP_recent[i, sim].sum())
+                comp_raw += float(max(self.C_MP_recent[i, j], self.T_MP_recent[i, j])
+                                  + self.C_MP_recent[i, sim].sum())
         f["recent_competitors"] = comp_raw
         f["low_competition"] = float(np.exp(-comp_raw / 4))
         # confidence is independent of the score: how much evidence backs the features
@@ -159,9 +174,9 @@ class FeatureContext:
         i, j = self.mi[m], self.pi[p]
         best = 0.0
         for i2 in self.rel_M.get(i, ()):
-            best = max(best, float(self.C_MP[i2, j]))
+            best = max(best, float(self.C_MP[i2, j]), float(self.T_MP[i2, j]))
         for j2 in self.rel_P.get(j, ()):
-            best = max(best, float(self.C_MP[i, j2]))
+            best = max(best, float(self.C_MP[i, j2]), float(self.T_MP[i, j2]))
         return best
 
 

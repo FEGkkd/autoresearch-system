@@ -58,6 +58,12 @@ class Candidate:
 
 
 def _pairable_problems(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    ok = _field_ok(ctx, cfg)
+    fw = _field_words(ctx, cfg)
+    return ok & np.array([_is_specific(ctx.view.concepts[p][1], fw) for p in ctx.P], dtype=bool)
+
+
+def _field_ok(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
     v = ctx.view
     n = max(1, len(v.papers))
     sup = np.array([v.support[p] for p in ctx.P], dtype=float)
@@ -68,12 +74,39 @@ def _pairable_problems(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray
     return ~field_wide
 
 
+FILLER_HEADS = frozenset("""policy policies approach model method framework task learning system representation
+planner controller strategy technique algorithm network agent""".split())
+
+
+def _field_words(ctx: FeatureContext, cfg: GenerationConfig) -> set[str]:
+    """Words of the field-wide problem(s), e.g. {dexterous, manipulation} in a dexterous-hand corpus."""
+    wide = ~_field_ok(ctx, cfg)
+    return {w for j in np.where(wide)[0] for w in ctx.view.concepts[ctx.P[j]][1].split()}
+
+
+def _is_specific(key: str, field_words: set[str]) -> bool:
+    """False for concepts made only of field words and filler ("manipulation policy", "learning dexterous
+    manipulation", "dexterous" in a dexterous-hand corpus): pairing them says nothing."""
+    from rae.core.text import STOPWORDS
+    from rae.extract.lexicon import GENERIC_MODIFIERS
+
+    toks = [t for t in key.split() if t not in STOPWORDS]
+    filler = field_words | GENERIC_MODIFIERS | FILLER_HEADS
+    return bool(toks) and not all(t in filler for t in toks)
+
+
+def _specific_methods(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    fw = _field_words(ctx, cfg)
+    return np.array([_is_specific(ctx.view.concepts[m][1], fw) for m in ctx.M], dtype=bool)
+
+
 def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.M or not ctx.P:
         return
     C, PL = ctx.C_MP, ctx.plaus
-    mask = (C <= cfg.max_pair_cooc) & (PL > 0) & _pairable_problems(ctx, cfg)[None, :]
+    mask = ((C <= cfg.max_pair_cooc) & (ctx.T_MP <= cfg.max_pair_cooc) & (PL > 0)
+            & _pairable_problems(ctx, cfg)[None, :] & _specific_methods(ctx, cfg)[:, None])
     idx = np.argwhere(mask)
     order = np.argsort(-PL[mask])[: cfg.max_candidates]
     for o in order:
@@ -99,7 +132,7 @@ def _triples(ctx: FeatureContext, cfg: GenerationConfig, top_pairs: list[Candida
             if row[k] < 2:
                 break
             o = ctx.O[k]
-            if v.cooc(m, p, o):
+            if v.cooc(m, p, o) or set.intersection(*v.mention_papers([m, p, o]).values()):
                 continue
             yield Candidate(
                 "method_problem_object", [m, p, o],
@@ -123,6 +156,8 @@ def _combinations(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candid
             if C_MM[a, b] > 0:
                 continue
             m1, m2 = ctx.M[a], ctx.M[b]
+            if set.intersection(*v.mention_papers([m1, m2, p]).values()):
+                continue
             yield Candidate(
                 "method_combination", [m1, m2, p],
                 f"Combining {v.name(m1)} and {v.name(m2)} for {v.name(p)}",
@@ -143,6 +178,7 @@ def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: 
         own = {x["concept_id"] for x in (par.signature or {}).get("problem", [])}
         row = ctx.plaus[i].copy()
         row[ctx.C_MP[i] > 0] = 0
+        row[ctx.T_MP[i] > cfg.max_pair_cooc] = 0
         row[~_pairable_problems(ctx, cfg)] = 0
         n = 0
         for j in np.argsort(-row):

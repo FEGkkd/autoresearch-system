@@ -121,6 +121,7 @@ def merge_acronym_concepts(s: Session, min_count: int = 2, min_agreement: float 
             defs[(typ, canonical_key(text))][cname] += 1
     concepts = {(c.type, c.name): c for c in s.scalars(select(Concept))}
     merged = 0
+    touched: set[int] = set()
     for (typ, acr_key), cnt in defs.items():
         long_key, n = cnt.most_common(1)[0]
         if n < min_count or n / sum(cnt.values()) < min_agreement:
@@ -130,6 +131,8 @@ def merge_acronym_concepts(s: Session, min_count: int = 2, min_agreement: float 
             continue
         if _repoint(s, src, dst):
             merged += 1
+            touched.add(dst.id)
+    _refresh_display_names(s, touched)
     s.commit()
     return {"acronyms_merged": merged, "acronyms_seen": len(defs)}
 
@@ -165,14 +168,38 @@ def merge_variant_concepts(s: Session) -> dict[str, int]:
             if k in by_key:
                 by_key.setdefault((c.type, c.name), by_key[k])
     merged = 0
+    touched: set[int] = set()
     for c in concepts:
         toks = c.name.split()
         if len(toks) < 2 or toks[-1] not in VARIANT_TAILS:
             continue
-        dst = by_key.get((c.type, " ".join(toks[:-1])))
+        rest = toks[:-1]
+        if len(rest) == 1 and rest[0].endswith(_ADJ_SUFFIXES):
+            continue  # "neural network" is not a kind of "neural"
+        dst = by_key.get((c.type, " ".join(rest)))
         if dst is None or dst.id == c.id:
             continue
         if _repoint(s, c, dst):
+            touched.add(dst.id)
             merged += 1
+    _refresh_display_names(s, touched)
     s.commit()
     return {"variants_merged": merged}
+
+
+_ADJ_SUFFIXES = ("ic", "al", "ive", "ous", "ed", "ary", "ful", "less", "able", "ible", "ar")
+
+
+def _refresh_display_names(s: Session, concept_ids: set[int]) -> None:
+    """After a merge, show the most frequent surface form (preferring non-shouted text), not whichever
+    phrase happened to create the concept ("KINEMATIC" for kinematic model)."""
+    from collections import Counter
+
+    for cid in concept_ids:
+        texts = Counter(t for (t,) in s.execute(select(Element.text).where(Element.concept_id == cid)))
+        if not texts:
+            continue
+        best = max(texts.items(), key=lambda kv: (not (kv[0].isupper() and len(kv[0]) > 5), kv[1], -len(kv[0])))[0]
+        c = s.get(Concept, cid)
+        if c is not None and c.display_name != best:
+            c.display_name = best[:255]
