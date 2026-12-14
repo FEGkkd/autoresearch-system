@@ -33,8 +33,11 @@ rae init-db
 
 ```bash
 rae domain-add "Embodied AI"
-rae ingest "Embodied AI" --source arxiv -q 'cat:cs.RO AND (abs:"embodied" OR abs:"manipulation" OR abs:"locomotion")' --max-papers 2000
-rae ingest "Embodied AI" --source openalex -q "embodied ai robot learning" --max-papers 2000
+rae domain-relevance "Embodied AI" --any embodied --any "robot*" --context "manipulat*" --context "locomot*" --context "grasp*"
+rae ingest "Embodied AI" --source arxiv --since 2026-01-01 --until 2026-01-31 --max-papers 10000 \
+  -q 'cat:cs.RO AND (all:embodied OR all:manipulation OR all:locomotion)'   # 按月窗口，直到 fetched == source_total
+rae ingest "Embodied AI" --source openalex --since 2026-01-01 --until 2026-03-31 -q 'embodied AND robot'
+rae coverage "Embodied AI"                   # 每月/每来源/每会议的覆盖情况
 rae extract "Embodied AI"                    # 规则抽取器（离线、确定性）
 rae snapshot "Embodied AI" --paradigms 40    # 范式 + 图谱 + 发现 + 选题 + 评分
 rae paradigms 1                              # 查看范式层级
@@ -106,6 +109,8 @@ RAE_MODE=demo docker compose up -d --build   # 演示模式
 
 `rae backtest` 只用截止日前的论文构建完整快照（范式、图谱、选题、评分），再看截止日之后 `horizon` 内的论文是否"实现"了某个选题（出现同时包含全部组件的论文），并与随机、流行度、仅新颖性三个基线比较。每次回测都会记录泄漏检查结果（训练集最大日期、引用数已隐藏、未使用 LLM）。
 
+回测还会报告 `auc_within_popularity_deciles`：在"热度"相近的候选内部比较排序，用来回答"打分是否提供了热度之外的信息"。在灵巧手 2025–2026 真实数据上（截止 2026-01 / 2026-04），模型 AUC 0.73–0.77，高于随机，但低于按热度排序（0.78–0.83），所以必须看这个分层指标并做校准。
+
 诚实说明：在合成演示语料上，**默认权重的排序 AUC 约为 0.4–0.5，与随机相当**；单项特征里 momentum 与 low_competition 有区分度（AUC≈0.6–0.75），其余没有。这正是需要回测和 `--calibrate` 的原因：先在你自己的领域上回测，再用校准后的权重档案打分，并用更晚的截止日做样本外验证。不要把未经回测的默认分数当作结论。
 
 ## LLM（可选）
@@ -151,6 +156,7 @@ python scripts/export_openapi.py      # 更新 docs/openapi.json
 alembic revision --autogenerate -m "..."   # 修改模型后
 ```
 
+灵巧手方向的完整查询包（含在真实数据上踩过的坑）见 [docs/query-packs/dexterous-hands.md](docs/query-packs/dexterous-hands.md)。
 开发任务清单见 [TASKS.md](TASKS.md)，架构见 [docs/architecture.md](docs/architecture.md)。
 
 ## 许可证

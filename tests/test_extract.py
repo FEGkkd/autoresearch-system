@@ -104,3 +104,51 @@ def test_extraction_failure_is_recorded(db):
     st = run_extraction(db, d.id, Boom())
     assert st["failed"] == 1
     assert db.scalars(select(PaperExtraction)).one().status == "failed"
+
+
+def test_digits_kept_and_generic_concepts_dropped():
+    p = PaperText(2, "3D Hand Reconstruction for Robotic Hands",
+                  "Prior approaches struggle with significant challenges in unstructured environments. We propose "
+                  "HandNet, a 6-DoF grasp synthesis network. We evaluate in a simulation environment.")
+    got = {(e.type, e.text) for e in RuleExtractor().extract(p)}
+    texts = {t for _, t in got}
+    assert any("3D" in t for t in texts) and not any(t.startswith("D ") for t in texts)
+    assert not {"Prior approaches", "significant challenges", "unstructured environments"} & texts
+    assert ("dataset", "simulation environment") in got
+
+
+def test_corpus_level_acronym_merge(db):
+    from sqlalchemy import select as sel
+
+    from rae.db.models import Concept
+    from rae.sources.base import RawPaper
+
+    d = get_or_create_domain(db, "acr")
+    texts = ["We propose a vision-language-action (VLA) model for dexterous grasping. The VLA works.",
+             "We introduce a new vision-language-action (VLA) policy for in-hand manipulation.",
+             "We propose a VLA for dexterous hands."]
+    for i, t in enumerate(texts):
+        upsert_paper(db, d, RawPaper("x", f"a{i}", f"Test acronym paper {i}", t), IngestStats())
+    db.commit()
+    st = run_extraction(db, d.id, "rule")
+    assert st["acronyms_merged"] >= 1
+    names = {c.name for c in db.scalars(sel(Concept).where(Concept.type == "method"))}
+    assert "vla" not in names and "vision language action" in names
+
+
+def test_view_uses_latest_extractor_version_only(db):
+    from rae.core.corpus import CorpusView
+    from rae.sources.base import RawPaper
+
+    d = get_or_create_domain(db, "ver")
+    upsert_paper(db, d, RawPaper("x", "v1", "Test paper on diffusion policy", ABS), IngestStats())
+    db.commit()
+
+    class Old(RuleExtractor):
+        version = "0.9"
+
+    run_extraction(db, d.id, Old())
+    n_old = len(CorpusView.load(db, d.id).elements)
+    run_extraction(db, d.id, "rule")
+    v = CorpusView.load(db, d.id)
+    assert n_old > 0 and len(v.elements) == len(db.scalars(select(Element).where(Element.extractor_version == RuleExtractor.version)).all())

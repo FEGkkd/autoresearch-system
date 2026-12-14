@@ -72,6 +72,9 @@ def singularize(w: str) -> str:
     return w
 
 
+ADJ_TO_NOUN = {"robotic": "robot", "robotics": "robot", "multifingered": "multi fingered",
+               "multifinger": "multi finger"}
+
 LEADING_MODIFIERS = frozenset("""real novel new various different several existing standard typical challenging
 complex diverse general generic proposed simple efficient effective robust accurate prior previous current
 recent modern conventional traditional classical popular common unknown unseen given specific
@@ -80,7 +83,8 @@ physical""".split())
 
 def canonical_key(phrase: str) -> str:
     """Canonical concept key: lowercase, ascii, singularised content words (order kept)."""
-    toks = [singularize(t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
+    toks = [ADJ_TO_NOUN.get(t, t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
+    toks = [singularize(t) for t in toks]
     toks = [t for t in toks if t not in STOPWORDS or t in {"of"}]
     while toks and (toks[0] in STOPWORDS or (toks[0] in LEADING_MODIFIERS and len(toks) > 1)):
         toks.pop(0)
@@ -146,15 +150,32 @@ def stable_hash(*parts: object, n: int = 16) -> str:
 _phrase_break = re.compile(r"[,;:()\[\]{}\"“”]|(?<!\w)-(?!\w)|\s(?:and|or|but|while|which|that|whereas)\s", re.I)
 
 
+_LY_KEEP = frozenset("assembly family anomaly supply butterfly poly monopoly reply italy jelly belly".split())
+CLAUSE_WORDS = frozenset("""whereas whilst although though despite unlike ensure ensures ensuring encode encodes encoding
+manipulate manipulates manipulating offer offers offering controlling allowing aims aim aiming thereby hence
+providing remains toward towards via""".split())
+
+
+def _keep_in_phrase(word: str) -> bool:
+    w = word.lower()
+    if w in PHRASE_BREAK or w in CLAUSE_WORDS:
+        return False
+    if not any(c.isalpha() for c in w):  # pure numbers / percentages break phrases
+        return False
+    if len(w) > 4 and w.endswith("ly") and w not in _LY_KEEP:  # adverbs ("stably", "fully")
+        return False
+    return True
+
+
 def candidate_phrases(sentence: str, max_words: int = 5) -> Iterator[tuple[int, int, str]]:
     """RAKE-style candidate keyphrases with exact offsets inside ``sentence``."""
     for chunk_m in re.finditer(r"[^,;:()\[\]{}\"]+", sentence):
         chunk = chunk_m.group(0)
         base = chunk_m.start()
-        words = list(re.finditer(r"[A-Za-z][A-Za-z0-9\-]*", chunk))
+        words = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9\-]*", chunk))
         run: list[re.Match[str]] = []
         for w in words + [None]:  # type: ignore[list-item]
-            if w is not None and w.group(0).lower() not in PHRASE_BREAK:
+            if w is not None and _keep_in_phrase(w.group(0)):
                 run.append(w)
                 continue
             if run:

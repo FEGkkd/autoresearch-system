@@ -88,6 +88,21 @@ class CorpusView:
         eq = select(Element).where(Element.paper_id.in_(select(q.with_only_columns(Paper.id).subquery().c.id)))
         if extractors:
             eq = eq.where(Element.extractor.in_(extractors))
+        # Only the most recent version of each extractor is used, so re-extracting with an improved extractor
+        # replaces (not duplicates) earlier elements.
+        from sqlalchemy import and_, func, or_
+
+        from rae.db.models import PaperExtraction
+
+        latest = s.execute(select(PaperExtraction.extractor, PaperExtraction.extractor_version,
+                                  func.max(PaperExtraction.created_at))
+                           .group_by(PaperExtraction.extractor, PaperExtraction.extractor_version)).all()
+        best: dict[str, tuple] = {}
+        for name, ver, ts in latest:
+            if name not in best or (ts, ver) > (best[name][1], best[name][0]):
+                best[name] = (ver, ts)
+        if best:
+            eq = eq.where(or_(*[and_(Element.extractor == n, Element.extractor_version == v) for n, (v, _) in best.items()]))
         elements = [
             ElementRow(e.id, e.paper_id, e.type, e.concept_id, e.text, e.evidence, e.field, e.char_start,
                        e.char_end, e.polarity, e.confidence)

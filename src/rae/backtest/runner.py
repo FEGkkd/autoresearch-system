@@ -14,7 +14,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from rae.backtest.metrics import auc, ndcg_at_k, precision_at_k
+from rae.backtest.metrics import auc, ndcg_at_k, precision_at_k, stratified_auc
 from rae.core.corpus import CorpusView
 from rae.db.models import BacktestRun, Topic, WeightProfile
 from rae.scoring.features import DIMENSIONS
@@ -51,6 +51,11 @@ def evaluate(s: Session, snapshot_id: int, future: CorpusView, ks: tuple[int, ..
     res: dict = {"n_candidates": len(topics), "n_realised": int(y.sum()), "base_rate": base,
                  "auc": {"model": auc(score, y), "popularity": auc(pop, y), "novelty_only": auc(nov, y)},
                  "feature_auc": {d: auc(np.array([t.features.get(d, 0.0) for t in topics]), y) for d in DIMENSIONS}}
+    # Does the ranking carry information beyond plain popularity? AUC inside popularity deciles.
+    res["auc_within_popularity_deciles"] = {
+        "model": stratified_auc(score, y, np.log1p(pop)),
+        **{d: stratified_auc(np.array([t.features.get(d, 0.0) for t in topics]), y, np.log1p(pop)) for d in DIMENSIONS},
+    }
     for name, sc in (("model", score), ("popularity", pop), ("novelty_only", nov), ("random", rand)):
         order = np.argsort(-sc, kind="mergesort")
         res[name] = {f"p@{k}": precision_at_k(order, y, k) for k in ks}

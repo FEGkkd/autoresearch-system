@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date
 from itertools import combinations
 
 import numpy as np
@@ -160,7 +161,7 @@ def _from_findings(s: Session, snapshot_id: int, view: CorpusView) -> Iterator[C
 def component_evidence(view: CorpusView, comps: list[int], k: int = 5) -> dict[str, list[int]]:
     out = {}
     for c in comps:
-        papers = sorted(view.concept_papers.get(c, ()), key=lambda p: (view.papers[p].published_date or 0, p),
+        papers = sorted(view.concept_papers.get(c, ()), key=lambda p: (view.papers[p].published_date or date.min, p),
                         reverse=True)
         out[str(c)] = papers[:k]
     return out

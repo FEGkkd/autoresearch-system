@@ -80,6 +80,25 @@ def ingest(domain: str, source: str = "arxiv", query: str = typer.Option(..., "-
         _print(out)
 
 
+@app.command("domain-relevance")
+def domain_relevance(domain: str, any_term: list[str] = typer.Option(..., "--any", help="paper must match one"),
+                     context: list[str] = typer.Option([], help="and one of these (optional)"),
+                     exclude: list[str] = typer.Option([], help="and none of these"),
+                     apply: bool = typer.Option(False, help="also unlink existing off-topic papers"),
+                     dry_run: bool = False) -> None:
+    """Set the domain's relevance rule (applied at ingest; --apply prunes papers already ingested)."""
+    from rae.db.models import Domain
+    from rae.ingest.service import apply_relevance, set_relevance
+
+    with session_scope() as s:
+        d = s.get(Domain, _domain_id(s, domain))
+        set_relevance(s, d, any_term, context, exclude)
+        out = {"relevance": d.queries["_relevance"]}
+        if apply or dry_run:
+            out["applied"] = apply_relevance(s, d, dry_run=dry_run)
+        _print(out)
+
+
 @app.command()
 def coverage(domain: str) -> None:
     """Corpus coverage: papers per month, per source, per venue."""

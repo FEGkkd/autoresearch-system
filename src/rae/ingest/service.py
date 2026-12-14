@@ -19,12 +19,49 @@ log = logging.getLogger(__name__)
 
 
 @dataclass
+class Relevance:
+    """Keep a paper only if its title/abstract matches ``any`` term, at least one ``context`` term (if given),
+    and no ``exclude`` term. Terms are case-insensitive, matched on word boundaries; a trailing ``*`` is a
+    prefix wildcard (``manipulat*``)."""
+
+    any: list[str] = field(default_factory=list)
+    context: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def _rx(terms: list[str]):
+        import re
+
+        if not terms:
+            return None
+        parts = [re.escape(t[:-1]) + r"\w*" if t.endswith("*") else re.escape(t) for t in terms]
+        return re.compile(r"(?<![\w-])(?:" + "|".join(parts) + r")(?![\w-])", re.I)
+
+    def __post_init__(self) -> None:
+        self._any, self._ctx, self._exc = self._rx(self.any), self._rx(self.context), self._rx(self.exclude)
+
+    def ok(self, title: str, abstract: str | None) -> bool:
+        text = f"{title} {abstract or ''}"
+        if self._any and not self._any.search(text):
+            return False
+        if self._ctx and not self._ctx.search(text):
+            return False
+        return not (self._exc and self._exc.search(text))
+
+    @classmethod
+    def from_domain(cls, d: Domain) -> Relevance | None:
+        r = (d.queries or {}).get("_relevance")
+        return cls(**r) if r else None
+
+
+@dataclass
 class IngestStats:
     fetched: int = 0
     inserted: int = 0
     merged: int = 0
     linked: int = 0
     skipped_no_abstract: int = 0
+    skipped_offtopic: int = 0
     pages: int = 0
     source_total: int | None = None  # hits the source reports for this query/window (coverage check)
     errors: list[str] = field(default_factory=list)
@@ -107,6 +144,7 @@ def ingest(
         cursor = state.get("backfill_cursor")
 
     stats = IngestStats()
+    relevance = Relevance.from_domain(domain)
     latest = date.fromisoformat(state["latest_date"]) if state.get("latest_date") else None
     while stats.fetched < max_papers:
         page = adapter.fetch_page(query, cursor, min(page_size, max_papers - stats.fetched), since=since, until=until)
@@ -126,6 +164,9 @@ def ingest(
             stats.fetched += 1
             if require_abstract and not rp.abstract:
                 stats.skipped_no_abstract += 1
+                continue
+            if relevance and not relevance.ok(rp.title, rp.abstract):
+                stats.skipped_offtopic += 1
                 continue
             upsert_paper(s, domain, rp, stats)
             if rp.published_date and (latest is None or rp.published_date > latest):
@@ -147,3 +188,26 @@ def ingest(
     s.commit()
     log.info("ingest %s %r: %s", adapter.name, query, stats)
     return stats
+
+
+def set_relevance(s: Session, domain: Domain, any_terms: list[str], context: list[str] | None = None,
+                  exclude: list[str] | None = None) -> None:
+    domain.queries = {**(domain.queries or {}),
+                      "_relevance": {"any": any_terms, "context": context or [], "exclude": exclude or []}}
+    s.commit()
+
+
+def apply_relevance(s: Session, domain: Domain, dry_run: bool = False) -> dict[str, int]:
+    """Unlink already-ingested papers that fail the domain's relevance rule (papers themselves are kept,
+    so the operation is reversible by relinking)."""
+    rel = Relevance.from_domain(domain)
+    if rel is None:
+        raise ValueError("domain has no relevance rule; set one first")
+    links = s.execute(select(DomainPaper, Paper.title, Paper.abstract).join(Paper, Paper.id == DomainPaper.paper_id)
+                      .where(DomainPaper.domain_id == domain.id)).all()
+    drop = [dp for dp, t, a in links if not rel.ok(t, a)]
+    if not dry_run:
+        for dp in drop:
+            s.delete(dp)
+        s.commit()
+    return {"checked": len(links), "offtopic": len(drop), "kept": len(links) - len(drop), "dry_run": dry_run}

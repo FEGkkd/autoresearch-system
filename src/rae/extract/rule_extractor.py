@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 
 from rae.core.text import STOPWORDS, candidate_phrases, canonical_key, singularize, split_sentences
-from rae.extract.lexicon import GENERIC, HEADS
+from rae.extract.lexicon import GENERIC, HEADS, SIM_MARKERS, is_generic
 from rae.extract.schema import ExtractedElement, PaperText
 
 CUES: dict[str, re.Pattern[str]] = {
@@ -78,7 +78,7 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
 
 class RuleExtractor:
     name = "rule"
-    version = "1.0"
+    version = "1.1"
 
     def __init__(self, max_fulltext_chars: int = 20000) -> None:
         self.max_fulltext_chars = max_fulltext_chars
@@ -115,11 +115,14 @@ class RuleExtractor:
                 # 1) typed noun phrases by head noun
                 for _ps, _pe, ph in candidate_phrases(sent):
                     key = canonical_key(ph)
-                    if not key or key in GENERIC or len(key) < 3:
+                    if not key or key in GENERIC or len(key) < 3 or is_generic(key.split()):
                         continue
                     t = head_type(ph, stypes)
                     if t is None:
                         continue
+                    if t == "dataset" and key.split()[-1] in ("environment", "environments") and not (
+                            set(key.split()) & SIM_MARKERS):
+                        continue  # "unstructured environments" is a setting, not a dataset
                     if len(key.split()) == 1 and t in ("problem", "variable", "object") and key in GENERIC:
                         continue
                     conf = base_conf + (0.2 if t in stypes else 0.0)

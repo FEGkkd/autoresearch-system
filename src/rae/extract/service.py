@@ -6,7 +6,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from rae.core.text import canonical_key
@@ -95,4 +95,42 @@ def run_extraction(s: Session, domain_id: int, extractor: str | Extractor = "rul
             stats["elements"] += len(els)
         s.commit()  # checkpoint per batch
     log.info("extraction %s: %s", ex.name, stats)
+    if stats["papers"]:
+        stats.update(merge_acronym_concepts(s))
     return stats
+
+
+def merge_acronym_concepts(s: Session, min_count: int = 2, min_agreement: float = 0.7) -> dict[str, int]:
+    """Corpus-level synonym merge: when papers define an acronym ("vision-language-action (VLA)"), map the
+    bare acronym concept used by *other* papers onto the long form, if definitions agree.
+
+    Evidence is untouched: elements keep their text/quote; only the concept link changes."""
+    from collections import Counter, defaultdict
+
+    from sqlalchemy import update
+
+    defs: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    rows = s.execute(select(Element.text, Element.type, Concept.name).join(Concept, Concept.id == Element.concept_id)
+                     .where(func.length(Element.text) <= 10)).all()
+    for text, typ, cname in rows:
+        if not text or not text[:1].isupper() or len(text) > 10 or " " in text:
+            continue
+        if sum(c.isupper() for c in text) < 2:
+            continue
+        if cname != canonical_key(text):  # this paper defined the acronym -> concept is the long form
+            defs[(typ, canonical_key(text))][cname] += 1
+    concepts = {(c.type, c.name): c for c in s.scalars(select(Concept))}
+    merged = 0
+    for (typ, acr_key), cnt in defs.items():
+        long_key, n = cnt.most_common(1)[0]
+        if n < min_count or n / sum(cnt.values()) < min_agreement:
+            continue
+        src, dst = concepts.get((typ, acr_key)), concepts.get((typ, long_key))
+        if src is None or dst is None or src.id == dst.id:
+            continue
+        s.execute(update(Element).where(Element.concept_id == src.id).values(concept_id=dst.id))
+        dst.aliases = sorted(set((dst.aliases or []) + (src.aliases or []) + [src.display_name]))
+        s.delete(src)
+        merged += 1
+    s.commit()
+    return {"acronyms_merged": merged, "acronyms_seen": len(defs)}

@@ -77,3 +77,14 @@ def test_metric_functions():
     assert auc(np.array([0.9, 0.1, 0.8, 0.2]), y) == 1.0
     assert auc(np.array([0.5, 0.5, 0.5, 0.5]), y) == 0.5
     assert auc(np.array([1.0]), np.array([1])) is None
+
+
+def test_stratified_auc_removes_popularity_signal():
+    from rae.backtest.metrics import stratified_auc
+
+    rng = np.random.default_rng(0)
+    pop = rng.random(2000)
+    y = (rng.random(2000) < pop * 0.5).astype(float)  # outcome driven only by popularity
+    assert auc(pop, y) > 0.65
+    s = stratified_auc(pop, y, pop, n_bins=20)
+    assert 0.4 < s < 0.6
