@@ -58,6 +58,8 @@
 - ✅ 真实语料两个截止点回测（模型 AUC 0.73–0.77 > 随机，但 < 热度基线 0.78–0.83）
 - ✅ 新增热度分层 AUC（扣除热度后的预测力）
 - ✅ "是否已有人做过"改为同时看原文：标题+摘要里同时提到两个概念（任一写法）就算已结合；用于候选筛选、新颖度、竞争度和回测的"已实现"判定（抽取只保留少量片段，单靠概念共现会严重低估）
+- ✅ 新颖性改为"门槛"：上下位变体（"contact-rich manipulation" 之于 "contact-rich dexterous manipulation"）已被结合超过 2 篇的组合不进候选（`--max-near-cooc`）；门槛内按回测验证过的"成熟度"排序（默认权重 plausibility/feasibility 各 0.30）
+- ✅ 研究计划：主指标优先与问题同词根的指标（抓取 → 抓取成功率），基线按专指度排序，写出近邻已结合的风险
 - ✅ 只由领域通用词 + 泛化词组成的概念（"manipulation policy""learning dexterous manipulation"）不参与配对
 - ✅ 基线排序随机打破平局（之前稳定排序会退回到生成顺序，使"仅新颖性"基线虚高）；`rae backtest` 输出完整指标；`rae calibrate --from-backtest`
 - 🟡 让评分在热度分层 AUC 上显著 > 0.5，并做样本外验证

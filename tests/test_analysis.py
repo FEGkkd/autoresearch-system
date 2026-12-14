@@ -174,3 +174,12 @@ def test_raw_text_co_mentions_count_as_done(db, demo_domain):
     assert ctx1.C_MP[i, j] == 0 and ctx1.T_MP[i, j] >= 1
     f = ctx1.features("method_problem", [ctx0.M[i], ctx0.P[j]])
     assert f["cooc_all"] == 0 and f["cooc_text"] >= 1 and f["novelty"] < 0.6
+
+
+def test_novelty_gate_blocks_crowded_neighbourhoods(db, demo_domain):
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=10)
+    pairs = list(db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.kind == "method_problem")))
+    assert pairs and all(t.features["near_cooc"] <= 2 and t.features["cooc_text"] == 0 for t in pairs)
+    snap2 = build_snapshot(db, demo_domain.id, paradigm_target=10, gen=GenerationConfig(max_near_cooc=None))
+    n2 = len(db.scalars(select(Topic).where(Topic.snapshot_id == snap2.id, Topic.kind == "method_problem")).all())
+    assert n2 >= len(pairs)

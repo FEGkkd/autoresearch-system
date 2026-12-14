@@ -73,7 +73,11 @@ def singularize(w: str) -> str:
 
 
 ADJ_TO_NOUN = {"robotic": "robot", "robotics": "robot", "multifingered": "multi fingered",
-               "multifinger": "multi finger"}
+               "multifinger": "multi finger",
+               # closed compounds written both ways ("finetuning" / "fine-tuning")
+               "finetuning": "fine tuning", "finetune": "fine tune", "finetuned": "fine tuned",
+               "pretraining": "pre training", "pretrain": "pre train", "pretrained": "pre trained",
+               "teleoperated": "teleoperation", "sim2real": "sim to real"}
 
 LEADING_MODIFIERS = frozenset("""real novel new various different several existing standard typical challenging
 complex diverse general generic proposed simple efficient effective robust accurate prior previous current

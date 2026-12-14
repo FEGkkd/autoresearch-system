@@ -138,7 +138,8 @@ def extract(domain: str, extractor: str = "rule", limit: int | None = None, work
 @app.command()
 def snapshot(domain: str, cutoff: str | None = None, paradigms: int = 40, min_support: int = 3,
              max_pair_cooc: int = 0, max_candidates: int = 200_000, weight_profile: str | None = None,
-             include_demo: bool = False) -> None:
+             include_demo: bool = False,
+             max_near_cooc: int = typer.Option(2, help="novelty gate; -1 disables it")) -> None:
     """Build paradigms, knowledge graph, findings and scored topics."""
     from rae.snapshot import build_snapshot
     from rae.topics.generate import GenerationConfig
@@ -148,7 +149,8 @@ def snapshot(domain: str, cutoff: str | None = None, paradigms: int = 40, min_su
         snap = build_snapshot(s, _domain_id(s, domain), cutoff=date.fromisoformat(cutoff) if cutoff else None,
                               paradigm_target=paradigms, weight_profile=weight_profile, include_demo=include_demo,
                               gen=GenerationConfig(min_support=min_support, max_pair_cooc=max_pair_cooc,
-                                                   max_candidates=max_candidates))
+                                                   max_candidates=max_candidates,
+                                                   max_near_cooc=None if max_near_cooc < 0 else max_near_cooc))
         _print({"snapshot_id": snap.id, "stats": snap.stats})
 
 

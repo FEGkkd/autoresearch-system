@@ -13,9 +13,13 @@ from rae.core.corpus import CorpusView
 from rae.extract.lexicon import GENERIC
 
 DIMENSIONS = ("novelty", "plausibility", "momentum", "feasibility", "impact", "low_competition")
+# Novelty is enforced as a gate at generation time (never combined, not even under a broader/narrower name;
+# see GenerationConfig.max_near_cooc). Among the open candidates, the ranking favours "ripeness": the two
+# dimensions that predicted realisation in time-sliced backtests on a real corpus (plausibility,
+# feasibility) carry most of the weight. Weight profiles can override this.
 DEFAULT_WEIGHTS = {
-    "novelty": 0.25, "plausibility": 0.20, "momentum": 0.15,
-    "feasibility": 0.15, "impact": 0.15, "low_competition": 0.10,
+    "novelty": 0.10, "plausibility": 0.30, "momentum": 0.10,
+    "feasibility": 0.30, "impact": 0.10, "low_competition": 0.10,
 }
 RECENT_DAYS = 730
 COMPETITION_DAYS = 365
@@ -93,6 +97,15 @@ class FeatureContext:
         self.coverage = v.extraction_coverage
         self.rel_M = _lexical_relatives(v, self.M)
         self.rel_P = _lexical_relatives(v, self.P)
+        # NEAR[i, j]: most papers that already combine a broader/narrower variant of method i with problem j
+        # (or method i with a variant of problem j), counting both extracted and raw-text co-mentions
+        D = np.maximum(self.C_MP, self.T_MP)
+        near = np.zeros_like(D)
+        for i, rel in self.rel_M.items():
+            near[i] = np.maximum(near[i], D[rel].max(axis=0))
+        for j, rel in self.rel_P.items():
+            near[:, j] = np.maximum(near[:, j], D[:, rel].max(axis=1))
+        self.NEAR = near
         confs = [e.confidence for e in v.elements if e.concept_id is not None]
         self.mean_conf = float(np.mean(confs)) if confs else 0.0
 
@@ -171,13 +184,7 @@ class FeatureContext:
 
     def near_cooc(self, m: int, p: int) -> float:
         """Max co-occurrence of a lexical relative of ``m`` with ``p`` (or of ``m`` with a relative of ``p``)."""
-        i, j = self.mi[m], self.pi[p]
-        best = 0.0
-        for i2 in self.rel_M.get(i, ()):
-            best = max(best, float(self.C_MP[i2, j]), float(self.T_MP[i2, j]))
-        for j2 in self.rel_P.get(j, ()):
-            best = max(best, float(self.C_MP[i, j2]), float(self.T_MP[i, j2]))
-        return best
+        return float(self.NEAR[self.mi[m], self.pi[p]])
 
 
 def _percentile(X: np.ndarray) -> np.ndarray:

@@ -27,6 +27,10 @@ log = logging.getLogger(__name__)
 class GenerationConfig:
     min_support: int = 3
     max_pair_cooc: int = 0  # 0 = only never-combined pairs; 1 = also "under-explored"
+    # novelty gate: at most this many papers may combine a broader/narrower variant of the pair
+    # ("flow matching" x "contact-rich manipulation" blocks "flow matching" x "contact-rich dexterous
+    # manipulation"). None disables the gate.
+    max_near_cooc: int | None = 2
     max_candidates: int = 200_000
     triple_beam: int = 2000  # how many top pairs to extend with objects
     objects_per_pair: int = 5
@@ -100,12 +104,18 @@ def _specific_methods(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
     return np.array([_is_specific(ctx.view.concepts[m][1], fw) for m in ctx.M], dtype=bool)
 
 
+def _near_ok(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    if cfg.max_near_cooc is None:
+        return np.ones_like(ctx.NEAR, dtype=bool)
+    return ctx.NEAR <= cfg.max_near_cooc
+
+
 def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.M or not ctx.P:
         return
     C, PL = ctx.C_MP, ctx.plaus
-    mask = ((C <= cfg.max_pair_cooc) & (ctx.T_MP <= cfg.max_pair_cooc) & (PL > 0)
+    mask = ((C <= cfg.max_pair_cooc) & (ctx.T_MP <= cfg.max_pair_cooc) & (PL > 0) & _near_ok(ctx, cfg)
             & _pairable_problems(ctx, cfg)[None, :] & _specific_methods(ctx, cfg)[:, None])
     idx = np.argwhere(mask)
     order = np.argsort(-PL[mask])[: cfg.max_candidates]
@@ -179,6 +189,7 @@ def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: 
         row = ctx.plaus[i].copy()
         row[ctx.C_MP[i] > 0] = 0
         row[ctx.T_MP[i] > cfg.max_pair_cooc] = 0
+        row[~_near_ok(ctx, cfg)[i]] = 0
         row[~_pairable_problems(ctx, cfg)] = 0
         n = 0
         for j in np.argsort(-row):

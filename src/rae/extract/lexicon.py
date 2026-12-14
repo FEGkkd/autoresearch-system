@@ -90,7 +90,8 @@ GENERIC = {
     "mechanism", "mechanisms", "process", "processes", "concept", "concepts", "principle", "principles",
     "planner", "shift", "shifts", "scarcity", "uncertainty", "uncertainties", "exploration", "coordination",
     "reconstruction", "complexity", "variability", "alignment", "scheme", "schemes", "kinematic", "dynamic",
-    "neural", "generative", "embodiment", "embodiments", "operator", "operators",
+    "neural", "generative", "embodiment", "embodiments", "operator", "operators", "solver", "solvers",
+    "synthesis", "software", "hardware", "toolkit", "library", "package", "code", "gpu",
 }
 
 # Named entities that the name pattern would otherwise call methods: materials and body signals are
@@ -99,7 +100,7 @@ NAMED_TYPES: dict[str, str | None] = {
     **{m: "object" for m in """pdms mxene tpu tpe pla pet pvdf pu cnt cnts ecoflex lce lces sma smas dea deas
        hasel silicone hydrogel graphene agnw agnws pedot pss pi pdms-based""".split()},
     **{m: "object" for m in "emg semg eeg ecog ecg eog fmg mmg imu imus".split()},
-    **{m: None for m in "prisma covid covid-19 ieee acm usa cad".split()},
+    **{m: None for m in "prisma covid covid-19 ieee acm usa cad ros ros2 gpu gpus cpu cuda matlab python".split()},
     **{m: "dataset" for m in "mujoco isaac pybullet sapien maniskill robosuite gazebo genesis drake".split()},
 }
 # "loss" is a method head only for training objectives ("contrastive loss"), not "limb loss".

@@ -169,8 +169,17 @@ def merge_variant_concepts(s: Session) -> dict[str, int]:
                 by_key.setdefault((c.type, c.name), by_key[k])
     merged = 0
     touched: set[int] = set()
+    from rae.extract.lexicon import GENERIC_MODIFIERS
+
     for c in concepts:
         toks = c.name.split()
+        if len(toks) >= 2 and toks[0] in GENERIC_MODIFIERS | {"robot"}:
+            # "robot teleoperation" -> "teleoperation", "real-time control" stays unless "time control" exists
+            dst = by_key.get((c.type, " ".join(toks[1:])))
+            if dst is not None and dst.id != c.id and _repoint(s, c, dst):
+                touched.add(dst.id)
+                merged += 1
+                continue
         if len(toks) < 2 or toks[-1] not in VARIANT_TAILS:
             continue
         rest = toks[:-1]
