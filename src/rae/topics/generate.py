@@ -1,0 +1,223 @@
+"""Candidate topic generation: constrained exhaustive enumeration + heuristic (beam) expansion.
+
+Deterministic. Candidates are built only from concepts observed in the (time-sliced) corpus, and every
+candidate records the papers that support each component."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from itertools import combinations
+
+import numpy as np
+from sqlalchemy import delete, insert, select
+from sqlalchemy.orm import Session
+
+from rae.core.corpus import CorpusView
+from rae.core.text import simhash
+from rae.db.models import Finding, Paradigm, Topic
+from rae.scoring.features import DEFAULT_WEIGHTS, FeatureContext, score
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class GenerationConfig:
+    min_support: int = 3
+    max_pair_cooc: int = 0  # 0 = only never-combined pairs; 1 = also "under-explored"
+    max_candidates: int = 200_000
+    triple_beam: int = 2000  # how many top pairs to extend with objects
+    objects_per_pair: int = 5
+    methods_per_problem: int = 12  # for method-combination candidates
+    per_paradigm: int = 25
+    weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
+    persist_unfiltered: bool = False
+
+
+@dataclass
+class Candidate:
+    kind: str
+    comps: list[int]
+    title: str
+    statement: str
+    paradigm_id: int | None = None
+    finding_id: int | None = None
+    extra_evidence: int = 0
+    evidence: dict = field(default_factory=dict)
+
+    @property
+    def signature(self) -> str:
+        return self.kind + ":" + "-".join(str(c) for c in sorted(self.comps))
+
+
+def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
+    v = ctx.view
+    if not ctx.M or not ctx.P:
+        return
+    C, PL = ctx.C_MP, ctx.plaus
+    mask = (C <= cfg.max_pair_cooc) & (PL > 0)
+    idx = np.argwhere(mask)
+    order = np.argsort(-PL[mask])[: cfg.max_candidates]
+    for o in order:
+        i, j = idx[o]
+        m, p = ctx.M[i], ctx.P[j]
+        yield Candidate(
+            "method_problem", [m, p],
+            f"Applying {v.name(m)} to {v.name(p)}",
+            f"Investigate whether {v.name(m)} (used in {v.support[m]} papers) can address {v.name(p)} "
+            f"({v.support[p]} papers); the two have been combined in {int(C[i, j])} paper(s) so far.",
+        )
+
+
+def _triples(ctx: FeatureContext, cfg: GenerationConfig, top_pairs: list[Candidate]) -> Iterator[Candidate]:
+    v = ctx.view
+    if not ctx.O:
+        return
+    C_PO = v.incidence(ctx.P, ctx.O)
+    for cand in top_pairs[: cfg.triple_beam]:
+        m, p = cand.comps
+        row = C_PO[ctx.pi[p]]
+        for k in np.argsort(-row)[: cfg.objects_per_pair]:
+            if row[k] < 2:
+                break
+            o = ctx.O[k]
+            if v.cooc(m, p, o):
+                continue
+            yield Candidate(
+                "method_problem_object", [m, p, o],
+                f"{v.name(m)} for {v.name(p)} on {v.name(o)}",
+                f"{v.name(p)} on {v.name(o)} is studied in {int(row[k])} papers, none of which uses {v.name(m)}.",
+            )
+
+
+def _combinations(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
+    v = ctx.view
+    if len(ctx.M) < 2 or not ctx.P:
+        return
+    C_MM = v.incidence(ctx.M, ctx.M)
+    for j, p in enumerate(ctx.P):
+        col = ctx.C_MP[:, j]
+        top = [i for i in np.argsort(-col)[: cfg.methods_per_problem] if col[i] >= 2]
+        for a, b in combinations(top, 2):
+            if C_MM[a, b] > 0:
+                continue
+            m1, m2 = ctx.M[a], ctx.M[b]
+            yield Candidate(
+                "method_combination", [m1, m2, p],
+                f"Combining {v.name(m1)} and {v.name(m2)} for {v.name(p)}",
+                f"Both {v.name(m1)} ({int(col[a])} papers) and {v.name(m2)} ({int(col[b])} papers) address "
+                f"{v.name(p)}, but no paper combines them.",
+            )
+
+
+def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
+    v = ctx.view
+    for par in s.scalars(select(Paradigm).where(Paradigm.snapshot_id == snapshot_id, Paradigm.level == 1,
+                                                Paradigm.status == "active")):
+        meths = [x["concept_id"] for x in (par.signature or {}).get("method", []) if x["concept_id"] in ctx.mi]
+        if not meths:
+            continue
+        m = meths[0]
+        i = ctx.mi[m]
+        own = {x["concept_id"] for x in (par.signature or {}).get("problem", [])}
+        row = ctx.plaus[i].copy()
+        row[ctx.C_MP[i] > 0] = 0
+        n = 0
+        for j in np.argsort(-row):
+            if row[j] <= 0 or n >= cfg.per_paradigm:
+                break
+            p = ctx.P[j]
+            if p in own:
+                continue
+            n += 1
+            yield Candidate(
+                "paradigm_transfer", [m, p],
+                f"Transferring the '{par.label}' paradigm to {v.name(p)}",
+                f"The paradigm '{par.label}' ({par.size} papers, core method {v.name(m)}) has not been applied "
+                f"to {v.name(p)}.", paradigm_id=par.id,
+            )
+
+
+def _from_findings(s: Session, snapshot_id: int, view: CorpusView) -> Iterator[Candidate]:
+    for f in s.scalars(select(Finding).where(Finding.snapshot_id == snapshot_id,
+                                             Finding.kind.in_(["contradiction", "missing_mechanism", "transfer"]))):
+        cids = [c for c in f.concept_ids if c in view.concepts]
+        if len(cids) < 2:
+            continue
+        a, b = view.name(cids[0]), view.name(cids[1])
+        n_ev = sum(len(x) for x in f.evidence.values() if isinstance(x, list))
+        if f.kind == "contradiction":
+            title = f"Resolving conflicting evidence: does {a} improve {b}?"
+        elif f.kind == "missing_mechanism":
+            title = f"Why does {a} improve {b}? A mechanistic account"
+        else:
+            title = f"Cross-domain transfer of {a} to {b}"
+        yield Candidate(f.kind, cids, title, f.description, finding_id=f.id, extra_evidence=n_ev,
+                        evidence={"finding": f.evidence})
+
+
+def component_evidence(view: CorpusView, comps: list[int], k: int = 5) -> dict[str, list[int]]:
+    out = {}
+    for c in comps:
+        papers = sorted(view.concept_papers.get(c, ()), key=lambda p: (view.papers[p].published_date or 0, p),
+                        reverse=True)
+        out[str(c)] = papers[:k]
+    return out
+
+
+def generate_topics(s: Session, snapshot_id: int, view: CorpusView, cfg: GenerationConfig | None = None,
+                    ctx: FeatureContext | None = None) -> dict:
+    cfg = cfg or GenerationConfig()
+    ctx = ctx or FeatureContext(view, cfg.min_support)
+    s.execute(delete(Topic).where(Topic.snapshot_id == snapshot_id))
+    stats = {"enumerated_pairs": int(len(ctx.M) * len(ctx.P)), "methods": len(ctx.M), "problems": len(ctx.P),
+             "objects": len(ctx.O), "generated": 0, "inserted": 0}
+    seen: set[str] = set()
+    buf: list[dict] = []
+
+    def emit(c: Candidate) -> float | None:
+        if c.signature in seen:
+            return None
+        seen.add(c.signature)
+        stats["generated"] += 1
+        feats = ctx.features(c.kind, c.comps, c.extra_evidence)
+        total, parts = score(feats, cfg.weights)
+        tier = 2 if feats["min_support"] >= cfg.min_support and (feats["plausibility"] > 0) else 0
+        if tier == 0 and not cfg.persist_unfiltered:
+            return total
+        ev = {"component_papers": component_evidence(view, c.comps), **c.evidence}
+        buf.append({
+            "snapshot_id": snapshot_id, "kind": c.kind, "signature": c.signature, "title": c.title,
+            "statement": c.statement,
+            "components": [{"concept_id": x, "type": view.type_of(x), "name": view.name(x),
+                            "support": view.support[x]} for x in c.comps],
+            "paradigm_id": c.paradigm_id, "finding_id": c.finding_id, "tier": tier, "features": feats,
+            "scores": parts, "total_score": total, "confidence": feats["confidence"],
+            "simhash": simhash(c.title), "evidence": ev,
+        })
+        if len(buf) >= 5000:
+            flush()
+        return total
+
+    def flush() -> None:
+        if buf:
+            s.execute(insert(Topic), buf)
+            stats["inserted"] += len(buf)
+            buf.clear()
+
+    pair_scored: list[tuple[float, Candidate]] = []
+    for c in _pairs(ctx, cfg):
+        t = emit(c)
+        if t is not None:
+            pair_scored.append((t, c))
+    pair_scored.sort(key=lambda x: -x[0])
+    for gen in (_triples(ctx, cfg, [c for _, c in pair_scored]), _combinations(ctx, cfg),
+                _paradigm_transfers(s, snapshot_id, ctx, cfg), _from_findings(s, snapshot_id, view)):
+        for c in gen:
+            if stats["generated"] >= cfg.max_candidates:
+                break
+            emit(c)
+    flush()
+    s.flush()
+    return stats

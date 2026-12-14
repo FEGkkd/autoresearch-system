@@ -1,0 +1,19 @@
+{
+  "total": 1,
+  "token": null,
+  "data": [
+    {
+      "paperId": "s2test0000000000000000000000000000000001",
+      "externalIds": {"ArXiv": "9901.00002", "DOI": null},
+      "title": "Test Paper: Legged Locomotion with Reinforcement Learning",
+      "abstract": "We study legged locomotion with reinforcement learning (RL) on a quadruped robot.",
+      "authors": [{"name": "Test Author C"}],
+      "year": 2024,
+      "publicationDate": "2024-02-01",
+      "venue": "Test Conference",
+      "citationCount": 3,
+      "openAccessPdf": null,
+      "url": "https://example.org/s2/1"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "meta": {"count": 2, "next_cursor": null},
+  "results": [
+    {
+      "id": "https://openalex.org/W0000000001",
+      "doi": "https://doi.org/10.0000/TEST.0001",
+      "title": "Test Paper: Diffusion Policy for Dexterous Manipulation",
+      "publication_date": "2024-04-10",
+      "authorships": [{"author": {"display_name": "Test Author A"}}],
+      "abstract_inverted_index": {"Dexterous": [0], "manipulation": [1], "remains": [2], "challenging.": [3]},
+      "primary_location": {"landing_page_url": "https://example.org/w1", "source": {"display_name": "Test Venue"}},
+      "best_oa_location": {"pdf_url": "https://example.org/w1.pdf"},
+      "locations": [{"landing_page_url": "https://arxiv.org/abs/9901.00001v2"}],
+      "cited_by_count": 12,
+      "referenced_works": ["https://openalex.org/W0000000009"],
+      "type": "article",
+      "ids": {}
+    },
+    {
+      "id": "https://openalex.org/W0000000002",
+      "doi": null,
+      "title": "Test Paper: Visual Navigation with Transformers",
+      "publication_date": "2023-11-02",
+      "authorships": [],
+      "abstract_inverted_index": {"We": [0], "study": [1], "visual": [2], "navigation.": [3]},
+      "primary_location": {},
+      "cited_by_count": 0,
+      "referenced_works": []
+    }
+  ]
+}

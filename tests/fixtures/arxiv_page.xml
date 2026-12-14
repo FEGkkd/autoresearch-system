@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title type="html">ArXiv Query: test</title>
+  <opensearch:totalResults>3</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <entry>
+    <id>http://arxiv.org/abs/9901.00001v2</id>
+    <published>2024-03-05T17:59:59Z</published>
+    <title>Test Paper: Diffusion Policy for
+      Dexterous Manipulation</title>
+    <summary>  Dexterous manipulation remains challenging. We propose TestDiff, a diffusion policy
+      for dexterous manipulation. Results show that TestDiff improves success rate.</summary>
+    <author><name>Test Author A</name></author>
+    <author><name>Test Author B</name></author>
+    <arxiv:doi>10.0000/test.0001</arxiv:doi>
+    <link title="pdf" href="http://arxiv.org/pdf/9901.00001v2" rel="related" type="application/pdf"/>
+    <arxiv:primary_category term="cs.RO"/>
+    <category term="cs.RO"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/9901.00002v1</id>
+    <published>2024-02-01T00:00:00Z</published>
+    <title>Test Paper: Legged Locomotion with Reinforcement Learning</title>
+    <summary>We study legged locomotion with reinforcement learning (RL) on a quadruped robot.</summary>
+    <author><name>Test Author C</name></author>
+    <category term="cs.RO"/>
+  </entry>
+</feed>
