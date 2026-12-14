@@ -169,11 +169,9 @@ def merge_variant_concepts(s: Session) -> dict[str, int]:
                 by_key.setdefault((c.type, c.name), by_key[k])
     merged = 0
     touched: set[int] = set()
-    from rae.extract.lexicon import GENERIC_MODIFIERS
-
     for c in concepts:
         toks = c.name.split()
-        if len(toks) >= 2 and toks[0] in GENERIC_MODIFIERS | {"robot"}:
+        if len(toks) >= 2 and toks[0] in _MERGEABLE_LEADING:
             # "robot teleoperation" -> "teleoperation", "real-time control" stays unless "time control" exists
             dst = by_key.get((c.type, " ".join(toks[1:])))
             if dst is not None and dst.id != c.id and _repoint(s, c, dst):
@@ -196,6 +194,10 @@ def merge_variant_concepts(s: Session) -> dict[str, int]:
     return {"variants_merged": merged}
 
 
+# Leading words that never change what a concept is ("robot teleoperation" = "teleoperation"). Deliberately
+# small: "world action model" must not become "action model".
+_MERGEABLE_LEADING = {"robot", "robotic", "proposed", "existing", "standard", "conventional", "traditional",
+                      "classical", "typical", "novel", "new"}
 _ADJ_SUFFIXES = ("ic", "al", "ive", "ous", "ed", "ary", "ful", "less", "able", "ible", "ar")
 
 

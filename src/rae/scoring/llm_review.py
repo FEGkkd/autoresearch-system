@@ -49,7 +49,7 @@ def review_top(s: Session, snapshot_id: int, top_k: int = 20, llm: LLMClient | N
     if not llm.enabled:
         return {"reviewed": 0, "skipped": "LLM provider is 'none'"}
     topics = list(s.scalars(select(Topic).where(Topic.snapshot_id == snapshot_id, Topic.duplicate_of.is_(None),
-                                                Topic.tier >= 2).order_by(Topic.total_score.desc()).limit(top_k)))
+                                                Topic.tier >= 2, Topic.rank.is_not(None)).order_by(Topic.rank).limit(top_k)))
     payloads = [(t.id, json.dumps(_context(s, t), default=str)) for t in topics]
 
     def work(item: tuple[int, str]) -> tuple[int, dict | None, str | None]:

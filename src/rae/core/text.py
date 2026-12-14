@@ -25,7 +25,7 @@ generate produce predict enhance surpass exceed boost fail degrade struggle suff
 consider study investigate explore apply obtain compute estimate perform make take enable support capture
 transfer adapt generalize scale operate deploy run reach attain match lack need suggest indicate reveal
 observe find prove derive validate verify extend integrate employ adopt rely bridge mitigate
-alleviate garner attract gain receive draw""".split()
+alleviate garner attract gain receive draw use utilize""".split()
 VERBS = frozenset(
     {v for st in _VERB_STEMS for v in (st, st + "s", st + "d", st + "ed", st + "es", st + "ing",
                                          (st[:-1] + "ing") if st.endswith("e") else st + "ing")}

@@ -10,6 +10,7 @@ import re
 from rae.core.text import STOPWORDS, candidate_phrases, canonical_key, singularize, split_sentences
 from rae.extract.lexicon import (
     BLOCKED_KEYS,
+    CONTROL_METHOD_MODIFIERS,
     GENERIC,
     HEADS,
     NAMED_TYPES,
@@ -77,6 +78,8 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
     matches = [t for t in TYPE_PRIORITY if head in HEADS[t] or head_raw in HEADS[t]]
     if head == "loss" and len(toks) > 1 and toks[-2] in NON_ML_LOSS:
         matches = [t for t in matches if t != "method"]
+    if head == "control" and set(toks[:-1]) & CONTROL_METHOD_MODIFIERS:
+        return "method"
     if not matches:
         # modifiers can identify objects, e.g. "dexterous hand" head=hand handled above; "humanoid" alone
         return None
@@ -88,7 +91,7 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
 
 class RuleExtractor:
     name = "rule"
-    version = "1.2"
+    version = "1.3"
 
     def __init__(self, max_fulltext_chars: int = 20000) -> None:
         self.max_fulltext_chars = max_fulltext_chars
@@ -153,13 +156,17 @@ class RuleExtractor:
                 if "method" in stypes or fname == "title":
                     for m in NAME.finditer(sent):
                         nm = m.group(0)
-                        if nm in acronyms:
+                        if nm.lower() in NAMED_TYPES:
+                            hint, t = (canonical_key(acronyms[nm]) if nm in acronyms else None), NAMED_TYPES[nm.lower()]
+                        elif nm in acronyms:
                             hint = canonical_key(acronyms[nm])
                             t = head_type(acronyms[nm], stypes) or "method"
                         else:
-                            hint, t = None, NAMED_TYPES.get(nm.lower(), "method")
+                            hint, t = None, "method"
                         if len(nm) < 2 or nm.lower() in GENERIC or nm in NAME_STOP or t is None:
                             continue
+                        if is_generic(canonical_key(nm).split()):
+                            continue  # "GPU-Accelerated"
                         if nm.isupper() and nm not in acronyms and shouted(nm):
                             continue  # "DEXTERITY", "MOTOR": an emphasised English word, not a name
                         add(ExtractedElement(t, nm, sent, fname, s_start, s_end, base_conf + 0.1, canonical_hint=hint))

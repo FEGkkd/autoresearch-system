@@ -27,6 +27,7 @@
 - ✅ 真实语料抽检后修复：保留数字（3D/6-DoF）、子句/副词断词、空泛概念过滤、"环境"不再当数据集、robotic→robot、语料级缩写合并（VLA→vision-language-action）
 - ✅ 语料视图只用每个抽取器的最新版本
 - ✅ 规则抽取 v1.2（第二轮真实语料抽检）：去掉"…算法/技术/任务"等泛化后缀、"X model/agent"并入 X、材料（PDMS/MXene/TPU）与生理信号（EMG/EEG）归为对象、全大写强调词（DEXTERITY）不当方法名、"limb loss / healthy controls / garnered attention"不再误抽
+- ✅ 规则抽取 v1.3：控制律（model predictive / impedance control）归为方法，硬件与传感器（LEAP、Allegro、FBG）归为对象，"critical bottleneck / fine-grained control / GPU-Accelerated / recognition" 等空泛项去除；修复 "uses X" 被并入短语；前置修饰词合并只限 robot/proposed 等安全词（不再把 world-action model 并入 action model）
 - ✅ 同义合并不再删除概念行（修复外键错误；旧快照仍可引用），合并在每次抽取后都会运行且幂等
 - 🟡 规则抽取精度仍有限（子句片段）；建议对高分选题用 LLM 抽取器复核
 
@@ -59,10 +60,13 @@
 - ✅ 新增热度分层 AUC（扣除热度后的预测力）
 - ✅ "是否已有人做过"改为同时看原文：标题+摘要里同时提到两个概念（任一写法）就算已结合；用于候选筛选、新颖度、竞争度和回测的"已实现"判定（抽取只保留少量片段，单靠概念共现会严重低估）
 - ✅ 新颖性改为"门槛"：上下位变体（"contact-rich manipulation" 之于 "contact-rich dexterous manipulation"）已被结合超过 2 篇的组合不进候选（`--max-near-cooc`）；门槛内按回测验证过的"成熟度"排序（默认权重 plausibility/feasibility 各 0.30）
+- ✅ 排行榜多样性：同一方法或问题在前列最多出现 3 次（其余顺延，不删除）；排行榜默认按该顺序
+- ✅ 研究计划：基线取在该问题上被多篇论文使用的方法，数据集优先具名数据集；总是提示"新颖性只基于本语料，开工前做定向检索"
 - ✅ 研究计划：主指标优先与问题同词根的指标（抓取 → 抓取成功率），基线按专指度排序，写出近邻已结合的风险
 - ✅ 只由领域通用词 + 泛化词组成的概念（"manipulation policy""learning dexterous manipulation"）不参与配对
 - ✅ 基线排序随机打破平局（之前稳定排序会退回到生成顺序，使"仅新颖性"基线虚高）；`rae backtest` 输出完整指标；`rae calibrate --from-backtest`
-- 🟡 让评分在热度分层 AUC 上显著 > 0.5，并做样本外验证
+- ✅ 真实语料（灵巧手，两个截止点）：热度分层 AUC 0.57 / 0.57（> 0.5）；整体 AUC 0.63 / 0.65，与热度基线持平略低
+- 🟡 整体 AUC 稳定超过热度基线；更多截止点与领域的样本外验证
 
 ## M7 服务与部署
 - ✅ 持久化任务：检查点、恢复、重试、后台执行、启动时标记中断任务

@@ -1290,7 +1290,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "total_score",
+              "default": "rank",
               "title": "Sort"
             }
           }
@@ -1793,7 +1793,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "total_score",
+              "default": "rank",
               "title": "Sort"
             }
           }

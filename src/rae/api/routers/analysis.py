@@ -94,7 +94,7 @@ def findings(snapshot_id: int, kind: str | None = None, limit: int = 100, s: Ses
 @router.get("/snapshots/{snapshot_id}/topics")
 def topics(snapshot_id: int, limit: int = Query(50, le=1000), offset: int = 0, kind: str | None = None,
            min_tier: int = 2, include_duplicates: bool = False, min_confidence: float = 0.0,
-           sort: str = "total_score", s: Session = Depends(get_db)) -> list[dict]:
+           sort: str = "rank", s: Session = Depends(get_db)) -> list[dict]:
     q = select(Topic).where(Topic.snapshot_id == snapshot_id, Topic.tier >= min_tier,
                             Topic.confidence >= min_confidence)
     if kind:
@@ -102,8 +102,8 @@ def topics(snapshot_id: int, limit: int = Query(50, le=1000), offset: int = 0, k
     if not include_duplicates:
         q = q.where(Topic.duplicate_of.is_(None))
     order = {"total_score": Topic.total_score.desc(), "confidence": Topic.confidence.desc(),
-             "pareto": Topic.pareto_rank.asc()}.get(sort, Topic.total_score.desc())
-    return [topic_out(t) for t in s.scalars(q.order_by(order).offset(offset).limit(limit))]
+             "pareto": Topic.pareto_rank.asc(), "rank": Topic.rank.asc().nulls_last()}.get(sort, Topic.rank.asc().nulls_last())
+    return [topic_out(t) for t in s.scalars(q.order_by(order, Topic.total_score.desc()).offset(offset).limit(limit))]
 
 
 def topic_out(t: Topic) -> dict:
@@ -181,7 +181,7 @@ def gap_matrix(snapshot_id: int, rows: str = "method", cols: str = "problem", to
 
 
 @router.get("/snapshots/{snapshot_id}/leaderboard")
-def leaderboard(snapshot_id: int, limit: int = 50, kind: str | None = None, sort: str = "total_score",
+def leaderboard(snapshot_id: int, limit: int = 50, kind: str | None = None, sort: str = "rank",
                 s: Session = Depends(get_db)) -> list[dict]:
     return views.leaderboard(s, snapshot_id, limit, kind, sort)
 

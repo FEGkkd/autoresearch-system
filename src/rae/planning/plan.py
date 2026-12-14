@@ -23,7 +23,8 @@ def _paper_ref(s: Session, pid: int) -> dict[str, Any]:
 
 
 def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int], k: int,
-                specific: bool = False, near: list[int] | None = None) -> list[tuple[int, int]]:
+                specific: bool = False, near: list[int] | None = None, min_co: int = 1,
+                prefer_named: bool = False) -> list[tuple[int, int]]:
     """Concepts of ``type_`` that co-occur with ``cids``. ``specific`` ranks by co-papers / sqrt(support), so
     that "deep learning" does not beat a named baseline that is used on exactly this problem; ``near``
     prefers concepts sharing a word stem with those concepts ("grasp success rate" for "stable grasping")."""
@@ -42,9 +43,13 @@ def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int]
         r = n / np.sqrt(max(1, view.support[c])) if specific else float(n)
         if stems and {w[:5] for w in view.concepts[c][1].split()} & stems:
             r *= 3.0
+        disp = view.name(c)
+        if prefer_named and (any(ch.isupper() for ch in disp[1:]) or any(ch.isdigit() for ch in disp)):
+            r *= 2.0  # "YCB", "DexGraspNet", "Isaac Gym" over "demonstrations"
         return -r
 
-    return sorted(counts.items(), key=rank)[:k]
+    items = [(c, n) for c, n in counts.items() if n >= min_co]
+    return sorted(items, key=rank)[:k]
 
 
 def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, Any]:
@@ -56,8 +61,11 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     problems = [c["concept_id"] for c in by_type.get("problem", [])] or cids
     methods = [c["concept_id"] for c in by_type.get("method", [])]
     exclude = set(cids)
-    baselines = _neighbours(view, problems, "method", exclude, 5, specific=True)
-    datasets = _neighbours(view, problems, "dataset", exclude, 5, specific=True)
+    # baselines: methods actually used on this problem by several papers (not one-off names)
+    baselines = (_neighbours(view, problems, "method", exclude, 5, min_co=2)
+                 or _neighbours(view, problems, "method", exclude, 5))
+    datasets = (_neighbours(view, problems, "dataset", exclude, 5, min_co=2, prefer_named=True)
+                or _neighbours(view, problems, "dataset", exclude, 5, prefer_named=True))
     metrics = _neighbours(view, problems, "variable", exclude, 5, near=problems)
     theories = _neighbours(view, methods or cids, "theory", exclude, 3)
     background = []
@@ -76,6 +84,9 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
         risks.append(f"{int(feats['recent_competitors'])} recent papers combine the method with closely related problems (competition).")
     if feats.get("plausibility", 0) < 0.2:
         risks.append("Weak structural evidence that the components fit together; treat as exploratory.")
+    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and topic.kind == "method_problem":
+        risks.append(f"Novelty is judged on the {len(view.papers)} title/abstract records in this corpus only: run a "
+                     "targeted search (arXiv, Semantic Scholar, the last two conference cycles) before committing.")
     if (topic.confidence or 0) < 0.4:
         risks.append("Low confidence: components are thinly supported in the extracted corpus.")
     name = lambda x: view.name(x)  # noqa: E731

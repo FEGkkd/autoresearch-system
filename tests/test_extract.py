@@ -195,3 +195,17 @@ def test_rule_extractor_v12_drops_materials_signals_and_shouting():
     assert not any("upper-limb loss" in t or "attention" in t or "healthy controls" in t or "approaches" in t
                    for _, t in els)
     assert "contrastive loss" in methods
+
+
+def test_rule_extractor_v13_types():
+    ex = RuleExtractor()
+    p = PaperText(1, "GPU-Accelerated world-action model for LEAP Hand grasping",
+                  "We propose fine-tuning a world-action model with model predictive control (MPC) and fiber Bragg "
+                  "grating (FBG) sensors. Sensing remains a critical bottleneck for fine-grained control. "
+                  "Our method uses impedance control on ROS.")
+    els = {(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    assert ("method", "model predictive control") in els and ("method", "impedance control") in els
+    assert ("object", "LEAP") in els and ("object", "fiber Bragg grating") in els
+    assert ("method", "fine-tuning") in els
+    texts = {t for _, t in els}
+    assert not texts & {"GPU-Accelerated", "critical bottleneck", "fine-grained control", "ROS"}

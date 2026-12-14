@@ -29,8 +29,27 @@ def pareto_ranks(F: np.ndarray) -> np.ndarray:
     return ranks
 
 
+def diversify(rows: list, max_per_component: int) -> list:
+    """Greedy re-ordering: a topic whose method or problem already appears ``max_per_component`` times
+    higher up is moved behind the others (kept, not dropped), so the head of the list is not ten variants
+    of one idea. Order among the moved topics is preserved."""
+    if max_per_component <= 0:
+        return rows
+    seen: dict[int, int] = {}
+    head, tail = [], []
+    for r in rows:
+        cids = [c["concept_id"] for c in r.components if c.get("type") in ("method", "problem")]
+        if any(seen.get(c, 0) >= max_per_component for c in cids):
+            tail.append(r)
+            continue
+        for c in cids:
+            seen[c] = seen.get(c, 0) + 1
+        head.append(r)
+    return head + tail
+
+
 def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: float = 0.85,
-                   pareto_n: int = 2000) -> dict:
+                   pareto_n: int = 2000, max_per_component: int = 3) -> dict:
     s.execute(update(Topic).where(Topic.snapshot_id == snapshot_id).values(duplicate_of=None, rank=None, pareto_rank=None))
     rows = s.execute(
         select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score)
@@ -59,7 +78,7 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
         s.execute(update(Topic).where(Topic.id == tid).values(duplicate_of=d))
     from rae.scoring.features import DIMENSIONS
 
-    kept_rows = [rows[i] for i in kept]
+    kept_rows = diversify([rows[i] for i in kept], max_per_component)
     for r, row in enumerate(kept_rows, start=1):
         s.execute(update(Topic).where(Topic.id == row.id).values(rank=r))
     P = kept_rows[:pareto_n]

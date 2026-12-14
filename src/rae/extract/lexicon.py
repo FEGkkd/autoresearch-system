@@ -32,7 +32,8 @@ HEADS: dict[str, set[str]] = {
         "scene", "scenes", "legged", "exoskeleton", "prosthesis", "finger", "fingers", "soft", "rope",
         "cable", "cables", "deformable", "articulated", "household", "kitchen", "warehouse", "human",
         "humans", "user", "users", "operator", "operators", "platform", "platforms", "embodiment",
-        "embodiments",
+        "embodiments", "grating", "gratings", "sensor", "sensors", "skin", "skins", "glove", "gloves",
+        "actuator", "actuators", "tendon", "tendons", "motor", "motors", "prosthetic", "orthosis",
     },
     "dataset": {
         "dataset", "datasets", "benchmark", "benchmarks", "simulator", "simulators", "suite", "corpus",
@@ -65,7 +66,10 @@ GENERIC_MODIFIERS = {
     "considerable", "increasing", "growing", "extensive", "substantial", "good", "better",
     "superior", "strong", "powerful", "intelligent", "smart", "automated", "automatic", "experimental",
     "numerical", "structural", "physical", "digital", "technical", "technological", "scientific",
-    "resulting", "single", "end", "intermediate", "learned", "final", "corresponding", "underlying", "whole", "entire", "same", "individual", "original", "initial", "desired", "target", "downstream",
+    "resulting", "single", "end", "intermediate", "learned", "final", "corresponding", "underlying", "whole",
+    "entire", "same", "individual", "original", "initial", "desired", "target", "downstream",
+    "gpu", "gpu-accelerated", "accelerated", "parallel", "fast", "scalable", "lightweight",
+    "fine-grained", "fine", "grained", "coarse", "coarse-grained", "central", "crucial", "essential",
 }
 # Phrases that are too generic to be useful concepts on their own.
 GENERIC = {
@@ -86,13 +90,21 @@ GENERIC = {
     "frameworks", "representation", "representations", "optimization", "controller", "controllers",
     "planning", "perception", "prediction", "estimation", "detection", "reasoning", "adaptation",
     "attention", "flow", "search", "matching", "sampling", "prior", "filter", "filtering", "embedding",
-    "encoder", "decoder", "tuning", "training", "ai", "rgb", "mapping", "material", "materials",
+    "encoder", "decoder", "training", "ai", "rgb", "mapping", "material", "materials",
     "mechanism", "mechanisms", "process", "processes", "concept", "concepts", "principle", "principles",
     "planner", "shift", "shifts", "scarcity", "uncertainty", "uncertainties", "exploration", "coordination",
     "reconstruction", "complexity", "variability", "alignment", "scheme", "schemes", "kinematic", "dynamic",
     "neural", "generative", "embodiment", "embodiments", "operator", "operators", "solver", "solvers",
     "synthesis", "software", "hardware", "toolkit", "library", "package", "code", "gpu",
+    "bottleneck", "bottlenecks", "recognition", "segmentation", "identification", "classification",
+    "localization", "tracking", "modeling", "modelling",
 }
+
+# "<X> control" is a control *method* when X names a control law ("model predictive control", "impedance
+# control"); otherwise ("prosthetic hand control") it is a problem.
+CONTROL_METHOD_MODIFIERS = {"predictive", "impedance", "admittance", "optimal", "sliding", "mode", "feedforward",
+                            "pid", "hybrid", "compliance", "compliant", "servo", "backstepping", "lqr", "mpc",
+                            "barrier", "passivity", "reactive", "shared", "residual", "iterative"}
 
 # Named entities that the name pattern would otherwise call methods: materials and body signals are
 # objects of study, review protocols are not research methods.
@@ -102,6 +114,7 @@ NAMED_TYPES: dict[str, str | None] = {
     **{m: "object" for m in "emg semg eeg ecog ecg eog fmg mmg imu imus".split()},
     **{m: None for m in "prisma covid covid-19 ieee acm usa cad ros ros2 gpu gpus cpu cuda matlab python".split()},
     **{m: "dataset" for m in "mujoco isaac pybullet sapien maniskill robosuite gazebo genesis drake".split()},
+    **{m: "object" for m in "leap allegro shadowhand fbg fbgs ur5 ur5e franka panda xarm kinova".split()},
 }
 # "loss" is a method head only for training objectives ("contrastive loss"), not "limb loss".
 NON_ML_LOSS = {"limb", "upper-limb", "upper", "lower", "lower-limb", "hand", "finger", "arm", "weight", "hearing",

@@ -66,12 +66,13 @@ def gap_matrix(s: Session, snapshot_id: int, rows: str = "method", cols: str = "
 
 
 def leaderboard(s: Session, snapshot_id: int, limit: int = 50, kind: str | None = None,
-                sort: str = "total_score") -> list[dict]:
+                sort: str = "rank") -> list[dict]:
+    """``rank`` (default) is the de-duplicated, diversified order; ``total_score`` is the raw score order."""
     q = select(Topic).where(Topic.snapshot_id == snapshot_id, Topic.duplicate_of.is_(None), Topic.tier >= 2)
     if kind:
         q = q.where(Topic.kind == kind)
     col = {"total_score": Topic.total_score.desc(), "confidence": Topic.confidence.desc(),
-           "pareto": Topic.pareto_rank.asc()}.get(sort, Topic.total_score.desc())
+           "pareto": Topic.pareto_rank.asc(), "rank": Topic.rank.asc().nulls_last()}.get(sort, Topic.rank.asc().nulls_last())
     return [{"id": t.id, "rank": t.rank, "pareto_rank": t.pareto_rank, "kind": t.kind, "title": t.title,
              "total_score": t.total_score, "confidence": t.confidence, "scores": t.scores, "tier": t.tier,
              "llm_verdict": (t.llm_review or {}).get("verdict")}

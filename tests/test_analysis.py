@@ -183,3 +183,16 @@ def test_novelty_gate_blocks_crowded_neighbourhoods(db, demo_domain):
     snap2 = build_snapshot(db, demo_domain.id, paradigm_target=10, gen=GenerationConfig(max_near_cooc=None))
     n2 = len(db.scalars(select(Topic).where(Topic.snapshot_id == snap2.id, Topic.kind == "method_problem")).all())
     assert n2 >= len(pairs)
+
+
+def test_diversify_limits_repeats_of_one_component():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import diversify
+
+    def row(i, m, p):
+        return SimpleNamespace(id=i, components=[{"concept_id": m, "type": "method"}, {"concept_id": p, "type": "problem"}])
+
+    rows = [row(i, 100 + i, 1) for i in range(5)] + [row(9, 200, 2)]
+    out = [r.id for r in diversify(rows, 3)]
+    assert out == [0, 1, 2, 9, 3, 4]
