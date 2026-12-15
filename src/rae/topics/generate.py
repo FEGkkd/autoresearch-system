@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from rae.core.corpus import CorpusView
 from rae.core.text import simhash
-from rae.db.models import Finding, Paradigm, Topic
+from rae.db.models import Finding, PaperParadigm, Paradigm, Topic
 from rae.scoring.features import DEFAULT_WEIGHTS, FeatureContext, score
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,9 @@ class GenerationConfig:
     max_object_share: float = 0.04  # objects in more than 4% of papers ("dexterous hands") add nothing
     methods_per_problem: int = 12  # for method-combination candidates
     per_paradigm: int = 25
+    # a paradigm is only transferred to problems whose papers already sit partly in the paradigm's family
+    # (>= this share): "dexterous-manipulation policies -> humanoid locomotion" is a different field
+    min_transfer_context: float = 0.2
     # A problem that is mentioned by more than this share of the corpus AND by far more papers than the
     # next problems (``field_problem_ratio`` x the 5th largest) is the field itself ("dexterous manipulation"
     # in a dexterous-hand corpus): "apply X to <the whole field>" is not a topic, so it is not paired.
@@ -195,15 +198,33 @@ def _combinations(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candid
             )
 
 
+def _family_papers(s: Session, snapshot_id: int) -> dict[int, set[int]]:
+    """Paradigm id -> papers of its family (all active sibling paradigms under the same parent)."""
+    pars = list(s.scalars(select(Paradigm).where(Paradigm.snapshot_id == snapshot_id, Paradigm.level == 1)))
+    own: dict[int, set[int]] = {p.id: set() for p in pars}
+    for pid, par_id in s.execute(select(PaperParadigm.paper_id, PaperParadigm.paradigm_id)
+                                 .where(PaperParadigm.paradigm_id.in_(list(own)))):
+        own[par_id].add(pid)
+    fam: dict[int | None, set[int]] = {}
+    for p in pars:
+        fam.setdefault(p.parent_id, set()).update(own[p.id])
+    return {p.id: (fam[p.parent_id] if p.parent_id is not None else own[p.id]) for p in pars}
+
+
 def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
     v = ctx.view
+    specific = _specific_methods(ctx, cfg)
+    family = _family_papers(s, snapshot_id)
     for par in s.scalars(select(Paradigm).where(Paradigm.snapshot_id == snapshot_id, Paradigm.level == 1,
                                                 Paradigm.status == "active")):
-        meths = [x["concept_id"] for x in (par.signature or {}).get("method", []) if x["concept_id"] in ctx.mi]
+        # the paradigm's core method: its most typical *specific* method ("VLA", not "manipulation policy")
+        meths = [x["concept_id"] for x in (par.signature or {}).get("method", [])
+                 if x["concept_id"] in ctx.mi and specific[ctx.mi[x["concept_id"]]]]
         if not meths:
             continue
         m = meths[0]
         i = ctx.mi[m]
+        fam = family.get(par.id, set())
         own = {x["concept_id"] for x in (par.signature or {}).get("problem", [])}
         row = ctx.plaus[i].copy()
         row[ctx.C_MP[i] > 0] = 0
@@ -217,6 +238,9 @@ def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: 
             p = ctx.P[j]
             if p in own:
                 continue
+            pp = v.concept_papers.get(p, set())
+            if fam and len(pp & fam) < cfg.min_transfer_context * max(1, len(pp)):
+                continue  # the problem lives in another part of the field
             n += 1
             yield Candidate(
                 "paradigm_transfer", [m, p],

@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 from sqlalchemy import select
 
@@ -226,3 +228,40 @@ def test_diversify_same_pair_and_promote_kinds():
     rows = [row(i, 100 + i, 200 + i) for i in range(8)] + [row(50, 300, 400, kind="paradigm_transfer")]
     out = [r.id for r in promote_kinds(rows, {"paradigm_transfer": 3})]
     assert out[2] == 50 and sorted(out) == sorted(r.id for r in rows)
+
+
+def test_review_export_import_demotes_rejected(db, demo_domain, tmp_path):
+    from typer.testing import CliRunner
+
+    from rae.cli import app
+    from rae.scoring.llm_review import export_for_review
+
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    recs = export_for_review(db, snap.id, top_k=5)
+    assert len(recs) == 5 and all(r["components"] and "features" in r for r in recs)
+    assert any(c["evidence"] for r in recs for c in r["components"])
+    first = recs[0]["topic_id"]
+    f = tmp_path / "rev.jsonl"
+    f.write_text(json.dumps({"topic_id": first, "verdict": "weak", "coherent": False, "issues": ["vague problem"]})
+                 + "\n" + json.dumps({"topic_id": recs[1]["topic_id"], "verdict": "promising", "coherent": True}) + "\n")
+    db.commit()
+    res = CliRunner().invoke(app, ["review-import", str(f), "--reviewer", "test"])
+    assert res.exit_code == 0, res.output
+    db.expire_all()
+    t = db.get(Topic, first)
+    assert t.llm_review["model"] == "test" and t.rank > 5
+    assert db.get(Topic, recs[1]["topic_id"]).rank == 1
+
+
+def test_plan_metric_filter_and_informative_baselines(db, demo_domain):
+    from rae.core.corpus import CorpusView
+    from rae.planning.plan import _metric_ok, deterministic_plan
+
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    view = CorpusView.load(db, demo_domain.id)
+    t = db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.rank == 1)).one()
+    plan = deterministic_plan(db, t, view)
+    m0 = plan["minimal_validation_experiment"]["primary_metric"]
+    assert m0 == "task success rate" or any(_metric_ok(view, x["concept_id"]) for x in plan["metrics"]
+                                            if x["name"] == m0)
+    assert all("role" in b for b in plan["baselines"])

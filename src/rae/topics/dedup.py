@@ -91,7 +91,8 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
                    promote: dict[str, int] | None = None) -> dict:
     s.execute(update(Topic).where(Topic.snapshot_id == snapshot_id).values(duplicate_of=None, rank=None, pareto_rank=None))
     rows = s.execute(
-        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind)
+        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind,
+               Topic.llm_review)
         .where(Topic.snapshot_id == snapshot_id, Topic.tier >= 2)
         .order_by(Topic.total_score.desc()).limit(top_n)
     ).all()
@@ -120,9 +121,12 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
     for tid, d in dup_of.items():
         s.execute(update(Topic).where(Topic.id == tid).values(duplicate_of=d))
     from rae.scoring.features import DIMENSIONS
+    from rae.scoring.llm_review import is_rejected
 
-    kept_rows = diversify([rows[i] for i in kept], max_per_component)
-    kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote)
+    kept = [rows[i] for i in kept]
+    rejected = [r for r in kept if is_rejected(r.llm_review)]  # reviewed as weak / incoherent: kept, ranked last
+    kept_rows = diversify([r for r in kept if not is_rejected(r.llm_review)], max_per_component)
+    kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote) + rejected
     for r, row in enumerate(kept_rows, start=1):
         s.execute(update(Topic).where(Topic.id == row.id).values(rank=r))
     P = kept_rows[:pareto_n]

@@ -74,3 +74,70 @@ def review_top(s: Session, snapshot_id: int, top_k: int = 20, llm: LLMClient | N
             errors.append({"topic_id": tid, "error": err})
     s.commit()
     return {"reviewed": n, "errors": errors, "spent_usd": round(llm.spent_usd, 4), "llm_stats": llm.stats}
+
+
+# --- Offline review: export candidates for a reviewer (a person, or Claude in a chat session) and import the
+# verdicts. Imported reviews are stored like LLM reviews, labelled with the reviewer, and never change the
+# deterministic score; ``dedup_and_rank`` only moves topics judged weak or incoherent behind the others.
+
+REVIEW_VERDICTS = ("promising", "uncertain", "weak")
+
+
+def _short(text: str | None, n: int = 220) -> str | None:
+    if not text:
+        return text
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def export_for_review(s: Session, snapshot_id: int, top_k: int = 200, per_comp: int = 2) -> list[dict]:
+    """Compact, evidence-carrying records of the top-``top_k`` ranked topics."""
+    from rae.db.models import Paradigm
+
+    topics = list(s.scalars(select(Topic).where(Topic.snapshot_id == snapshot_id, Topic.duplicate_of.is_(None),
+                                                Topic.tier >= 2, Topic.rank.is_not(None))
+                            .order_by(Topic.rank).limit(top_k)))
+    out = []
+    for t in topics:
+        comps = []
+        for c in t.components:
+            ev = []
+            for pid in (t.evidence or {}).get("component_papers", {}).get(str(c["concept_id"]), [])[:per_comp]:
+                p = s.get(Paper, pid)
+                q = s.scalars(select(Element.evidence).where(Element.paper_id == pid,
+                                                             Element.concept_id == c["concept_id"]).limit(1)).first()
+                ev.append({"paper_id": pid, "year": p.year, "title": _short(p.title, 140), "quote": _short(q)})
+            comps.append({"type": c["type"], "name": c["name"], "support": c.get("support"), "evidence": ev})
+        f = t.features or {}
+        par = s.get(Paradigm, t.paradigm_id) if t.paradigm_id else None
+        out.append({
+            "topic_id": t.id, "rank": t.rank, "kind": t.kind, "title": t.title, "total_score": round(t.total_score, 4),
+            "paradigm": par.label if par else None, "components": comps,
+            "features": {k: round(float(f.get(k, 0.0)), 3) for k in
+                         ("plausibility", "feasibility", "momentum", "confidence", "cooc_text", "near_cooc")},
+        })
+    return out
+
+
+def import_reviews(s: Session, records: list[dict], reviewer: str) -> dict:
+    """Store reviewer verdicts: {topic_id, verdict, coherent, issues?, note?}. Unknown ids are reported."""
+    n, missing, bad = 0, [], []
+    for r in records:
+        t = s.get(Topic, int(r["topic_id"]))
+        if t is None:
+            missing.append(r["topic_id"])
+            continue
+        if r.get("verdict") not in REVIEW_VERDICTS:
+            bad.append(r["topic_id"])
+            continue
+        t.llm_review = {"verdict": r["verdict"], "coherent": bool(r.get("coherent", True)),
+                        "issues": list(r.get("issues", [])), "note": r.get("note", ""),
+                        "model": reviewer, "source": "imported review"}
+        t.tier = max(t.tier, 3)
+        n += 1
+    s.commit()
+    return {"imported": n, "missing_topic_ids": missing, "invalid_verdicts": bad}
+
+
+def is_rejected(review: dict | None) -> bool:
+    return bool(review) and (review.get("verdict") == "weak" or review.get("coherent") is False)
