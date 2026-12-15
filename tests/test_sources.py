@@ -41,7 +41,8 @@ def test_arxiv_paging_and_since_filter():
 
 def test_openalex_parse_and_paging():
     def handler(req):
-        assert req.url.params["cursor"] == "*"
+        assert req.url.params["page"] == "1"  # no API key -> page paging
+        assert "title_and_abstract.search:robot" in req.url.params["filter"]
         return httpx.Response(200, content=(FX / "openalex_page.json").read_bytes())
 
     src = OpenAlexSource(CachedHttp(transport=httpx.MockTransport(handler), use_cache=False))
@@ -161,3 +162,32 @@ def test_source_field_filters():
     SemanticScholarSource(CachedHttp(transport=httpx.MockTransport(s2), use_cache=False),
                           fields_of_study="Computer Science,Engineering").fetch_page("x", None, 5)
     assert seen["s2"]["fieldsOfStudy"] == "Computer Science,Engineering"
+
+
+def test_openalex_cursor_paging_with_key_and_10k_guard(monkeypatch):
+    import json as _json
+
+    from rae.config import reset_settings_cache
+
+    big = _json.loads((FX / "openalex_page.json").read_text())
+    big["meta"]["count"] = 12000
+    src = OpenAlexSource(CachedHttp(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json=big)), use_cache=False))
+    with pytest.raises(RuntimeError, match="10,000"):
+        src.fetch_page("robot", None, 200)
+    monkeypatch.setenv("RAE_OPENALEX_API_KEY", "k")
+    reset_settings_cache()
+    seen = {}
+
+    def h(r):
+        seen.update(dict(r.url.params))
+        return httpx.Response(200, json=big)
+
+    OpenAlexSource(CachedHttp(transport=httpx.MockTransport(h), use_cache=False)).fetch_page("robot", None, 200)
+    assert seen["cursor"] == "*" and seen["api_key"] == "k"
+    reset_settings_cache()
+
+
+def test_openalex_rejects_commas():
+    with pytest.raises(ValueError):
+        OpenAlexSource(CachedHttp(use_cache=False)).fetch_page("a, b", None, 10)

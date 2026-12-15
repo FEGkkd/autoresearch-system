@@ -71,7 +71,7 @@ class CorpusView:
             select(Paper.id, Paper.title, Paper.abstract, Paper.published_date, Paper.year, Paper.url,
                    Paper.citation_count, Paper.is_demo)
             .join(DomainPaper, DomainPaper.paper_id == Paper.id)
-            .where(DomainPaper.domain_id == domain_id)
+            .where(DomainPaper.domain_id == domain_id, DomainPaper.excluded.is_(None))
         )
         if cutoff is not None:
             q = q.where(Paper.published_date.is_not(None), Paper.published_date < cutoff)
@@ -88,6 +88,21 @@ class CorpusView:
         eq = select(Element).where(Element.paper_id.in_(select(q.with_only_columns(Paper.id).subquery().c.id)))
         if extractors:
             eq = eq.where(Element.extractor.in_(extractors))
+        # Only the most recent version of each extractor is used, so re-extracting with an improved extractor
+        # replaces (not duplicates) earlier elements.
+        from sqlalchemy import and_, func, or_
+
+        from rae.db.models import PaperExtraction
+
+        latest = s.execute(select(PaperExtraction.extractor, PaperExtraction.extractor_version,
+                                  func.max(PaperExtraction.created_at))
+                           .group_by(PaperExtraction.extractor, PaperExtraction.extractor_version)).all()
+        best: dict[str, tuple] = {}
+        for name, ver, ts in latest:
+            if name not in best or (ts, ver) > (best[name][1], best[name][0]):
+                best[name] = (ver, ts)
+        if best:
+            eq = eq.where(or_(*[and_(Element.extractor == n, Element.extractor_version == v) for n, (v, _) in best.items()]))
         elements = [
             ElementRow(e.id, e.paper_id, e.type, e.concept_id, e.text, e.evidence, e.field, e.char_start,
                        e.char_end, e.polarity, e.confidence)
@@ -158,6 +173,14 @@ class CorpusView:
         return max(ds) if ds else None
 
     @cached_property
+    def span_days(self) -> int:
+        """Days from the earliest dated paper to the reference date (cutoff, else latest paper)."""
+        ds = [p.published_date for p in self.papers.values() if p.published_date]
+        if not ds:
+            return 0
+        return max(1, ((self.cutoff or max(ds)) - min(ds)).days)
+
+    @cached_property
     def years(self) -> list[int]:
         return sorted({p.year for p in self.papers.values() if p.year})
 
@@ -189,6 +212,67 @@ class CorpusView:
                 cols.append(self._pid_index[pid])
         data = np.ones(len(rows), dtype=np.float32)
         return sparse.csr_matrix((data, (rows, cols)), shape=(len(cids), len(self._pid_index)))
+
+    # ------------------------------------------------------------------ raw-text mentions
+    # Extraction keeps only a few spans per paper, so concept co-occurrence undercounts what papers
+    # actually talk about. "Has anyone combined A and B?" is therefore also checked on the raw title +
+    # abstract: a paper mentions a concept if any surface form of it (its key, or the key of any element
+    # text linked to it in this view) occurs as a run of normalised tokens.
+
+    @cached_property
+    def _token_streams(self) -> dict[int, list[str]]:
+        from rae.core.text import normalized_tokens
+
+        return {pid: normalized_tokens(f"{p.title} . {p.abstract or ''}") for pid, p in self.papers.items()}
+
+    @cached_property
+    def surfaces(self) -> dict[int, set[str]]:
+        from rae.core.text import canonical_key
+
+        out: dict[int, set[str]] = {c: {k} for c, (_, k, _) in self.concepts.items() if k}
+        for e in self.elements:
+            if e.concept_id is not None and e.concept_id in out:
+                k = canonical_key(e.text)
+                if k:
+                    out[e.concept_id].add(k)
+        return out
+
+    def mention_papers(self, cids: list[int], extra: dict[int, set[str]] | None = None) -> dict[int, set[int]]:
+        """Papers whose title/abstract mention each concept (union with the papers it was extracted from).
+        ``extra`` adds surface forms, e.g. names of concepts known only from another view."""
+        cache = self._cache.setdefault("mentions", {})
+        used = self._cache.setdefault("mention_surfaces", {})
+        want = {c: self.surfaces.get(c, set()) | (extra or {}).get(c, set()) for c in cids}
+        todo = [c for c in cids if c not in cache or not want[c] <= used[c]]
+        if todo:
+            index: dict[str, list[int]] = {}
+            for c in todo:
+                used[c] = want[c] | used.get(c, set())
+                for sf in used[c]:
+                    if len(sf) >= 2:
+                        index.setdefault(sf, []).append(c)
+            maxn = min(6, max((len(k.split()) for k in index), default=0))
+            found: dict[int, set[int]] = {c: set(self.concept_papers.get(c, ())) for c in todo}
+            for pid, toks in self._token_streams.items():
+                for n in range(1, maxn + 1):
+                    for i in range(len(toks) - n + 1):
+                        hit = index.get(" ".join(toks[i:i + n]) if n > 1 else toks[i])
+                        if hit:
+                            for c in hit:
+                                found[c].add(pid)
+            cache.update(found)
+        return {c: cache[c] for c in cids}
+
+    def mention_matrix(self, cids: list[int]) -> sparse.csr_matrix:
+        """Sparse |cids| x |papers| binary matrix of raw-text mentions."""
+        m = self.mention_papers(cids)
+        rows, cols = [], []
+        for i, c in enumerate(cids):
+            for pid in m[c]:
+                rows.append(i)
+                cols.append(self._pid_index[pid])
+        return sparse.csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)),
+                                 shape=(len(cids), len(self._pid_index)))
 
     def incidence(self, rows: list[int], cols: list[int]) -> np.ndarray:
         """Dense co-occurrence count matrix |rows| x |cols| (number of papers containing both)."""

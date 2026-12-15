@@ -2,6 +2,7 @@ import json
 
 from sqlalchemy import select
 
+from rae.core.text import canonical_key
 from rae.db.models import Element, Paper, PaperExtraction
 from rae.extract.llm_extractor import LLMExtractor
 from rae.extract.rule_extractor import RuleExtractor, find_acronyms
@@ -104,3 +105,165 @@ def test_extraction_failure_is_recorded(db):
     st = run_extraction(db, d.id, Boom())
     assert st["failed"] == 1
     assert db.scalars(select(PaperExtraction)).one().status == "failed"
+
+
+def test_digits_kept_and_generic_concepts_dropped():
+    p = PaperText(2, "3D Hand Reconstruction for Robotic Hands",
+                  "Prior approaches struggle with significant challenges in unstructured environments. We propose "
+                  "HandNet, a 6-DoF grasp synthesis network. We evaluate in a simulation environment.")
+    got = {(e.type, e.text) for e in RuleExtractor().extract(p)}
+    texts = {t for _, t in got}
+    assert any("3D" in t for t in texts) and not any(t.startswith("D ") for t in texts)
+    assert not {"Prior approaches", "significant challenges", "unstructured environments"} & texts
+    assert ("dataset", "simulation environment") in got
+
+
+def test_corpus_level_acronym_merge(db):
+    from sqlalchemy import select as sel
+
+    from rae.db.models import Concept
+    from rae.sources.base import RawPaper
+
+    d = get_or_create_domain(db, "acr")
+    texts = ["We propose a vision-language-action (VLA) model for dexterous grasping. The VLA works.",
+             "We introduce a new vision-language-action (VLA) policy for in-hand manipulation.",
+             "We propose a VLA for dexterous hands."]
+    for i, t in enumerate(texts):
+        upsert_paper(db, d, RawPaper("x", f"a{i}", f"Test acronym paper {i}", t), IngestStats())
+    db.commit()
+    st = run_extraction(db, d.id, "rule")
+    assert st["acronyms_merged"] >= 1
+    from rae.db.models import Element as El
+
+    live = {c.name for c in db.scalars(sel(Concept).join(El, El.concept_id == Concept.id)
+                                     .where(Concept.type == "method"))}
+    assert "vla" not in live and "vision language action" in live
+    # the merged row is kept (older snapshots may refer to it) and a re-run is a no-op
+    assert db.scalars(sel(Concept).where(Concept.name == "vla")).first() is not None
+    assert run_extraction(db, d.id, "rule")["acronyms_merged"] == 0
+
+
+def test_view_uses_latest_extractor_version_only(db):
+    from rae.core.corpus import CorpusView
+    from rae.sources.base import RawPaper
+
+    d = get_or_create_domain(db, "ver")
+    upsert_paper(db, d, RawPaper("x", "v1", "Test paper on diffusion policy", ABS), IngestStats())
+    db.commit()
+
+    class Old(RuleExtractor):
+        version = "0.9"
+
+    run_extraction(db, d.id, Old())
+    n_old = len(CorpusView.load(db, d.id).elements)
+    run_extraction(db, d.id, "rule")
+    v = CorpusView.load(db, d.id)
+    assert n_old > 0 and len(v.elements) == len(db.scalars(select(Element).where(Element.extractor_version == RuleExtractor.version)).all())
+
+
+def test_variant_merge_and_generic_tails(db):
+    from sqlalchemy import select as sel
+
+    from rae.core.text import canonical_key
+    from rae.db.models import Concept, Element
+    from rae.sources.base import RawPaper
+
+    assert canonical_key("machine learning techniques") == "machine learning"
+    assert canonical_key("complex dexterous manipulation tasks") == "dexterous manipulation"
+    d = get_or_create_domain(db, "var")
+    texts = ["We propose a diffusion transformer for dexterous grasping.",
+             "We present a diffusion transformer model for in-hand manipulation.",
+             "Our approach leverages a diffusion transformer for tool use."]
+    for i, t in enumerate(texts):
+        upsert_paper(db, d, RawPaper("x", f"v{i}", f"Variant paper {i}", t), IngestStats())
+    db.commit()
+    st = run_extraction(db, d.id, "rule")
+    assert st["variants_merged"] == 1
+    live = {c.name for c in db.scalars(sel(Concept).join(Element, Element.concept_id == Concept.id))}
+    assert "diffusion transformer" in live and "diffusion transformer model" not in live
+
+
+def test_rule_extractor_v12_drops_materials_signals_and_shouting():
+    ex = RuleExtractor()
+    p = PaperText(1, "DEXTERITY: learning dexterous skills",
+                  "Robot dexterity is hard. We propose a policy using PDMS skins and EMG signals. "
+                  "State-of-the-art approaches fail to address upper-limb loss. Soft hands have garnered "
+                  "significant attention. Compared with healthy controls, we use a contrastive loss.")
+    els = [(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"]
+    methods = {t for ty, t in els if ty == "method"}
+    assert "DEXTERITY" not in methods and "PDMS" not in methods and "EMG" not in methods
+    assert ("object", "PDMS") in els and ("object", "EMG") in els
+    assert not any("upper-limb loss" in t or "attention" in t or "healthy controls" in t or "approaches" in t
+                   for _, t in els)
+    assert "contrastive loss" in methods
+
+
+def test_rule_extractor_v13_types():
+    ex = RuleExtractor()
+    p = PaperText(1, "GPU-Accelerated world-action model for LEAP Hand grasping",
+                  "We propose fine-tuning a world-action model with model predictive control (MPC) and fiber Bragg "
+                  "grating (FBG) sensors. Sensing remains a critical bottleneck for fine-grained control. "
+                  "Our method uses impedance control on ROS.")
+    els = {(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    assert ("method", "model predictive control") in els and ("method", "impedance control") in els
+    assert ("object", "LEAP") in els and ("object", "fiber Bragg grating") in els
+    assert ("method", "fine-tuning") in els
+    texts = {t for _, t in els}
+    assert not texts & {"GPU-Accelerated", "critical bottleneck", "fine-grained control", "ROS"}
+
+
+def test_rule_extractor_v14_vague_problems_and_named_entities():
+    ex = RuleExtractor()
+    p = PaperText(1, "SoftHand grasping with FEM-based design",
+                  "We propose a residual policy for the SoftHand and evaluate it on six real-world tasks. "
+                  "Object interaction remains a challenge, and generalization is difficult. We address "
+                  "collaboration with IoT devices using machine learning and the finite element method (FEM).")
+    els = {(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    texts = {t.lower() for _, t in els}
+    assert ("object", "SoftHand") in els
+    assert not {t for ty, t in els if ty == "method"} & {"SoftHand", "FEM", "IoT", "machine learning"}
+    assert ("theory", "FEM") in els or ("theory", "finite element method") in els
+    assert not texts & {"six real-world tasks", "real-world tasks", "object interaction", "generalization",
+                        "collaboration", "iot"}
+    assert ("method", "residual policy") in els
+
+
+def test_type_conflicts_and_display_names(db):
+    from sqlalchemy import select as sel
+
+    from rae.db.models import Concept
+    from rae.extract.service import display_form, merge_type_conflicts, refresh_all_display_names
+    from rae.sources.base import RawPaper
+
+    assert display_form("Impedance Control Approaches") == "impedance control"
+    assert display_form("Unified World Action Model") == "unified world action model"
+    assert display_form("DexNet") == "DexNet" and display_form("MPC") == "MPC"
+    d = get_or_create_domain(db, "types")
+    upsert_paper(db, d, RawPaper("x", "t0", "Typing", "MPC."), IngestStats())
+    db.commit()
+    pid = db.scalars(select(Paper.id)).first()
+    meth = Concept(type="method", name="mpc", display_name="MPC", aliases=["MPC"])
+    prob = Concept(type="problem", name="mpc", display_name="MPC", aliases=["MPC"])
+    db.add_all([meth, prob])
+    db.flush()
+    for _ in range(4):
+        db.add(Element(paper_id=pid, concept_id=meth.id, type="method", text="MPC", evidence="MPC.", field="abstract",
+                       char_start=0, char_end=3, confidence=0.5, extractor="rule", extractor_version="x"))
+    db.add(Element(paper_id=pid, concept_id=prob.id, type="problem", text="MPC", evidence="MPC.", field="abstract",
+                   char_start=0, char_end=3, confidence=0.5, extractor="rule", extractor_version="x"))
+    db.commit()
+    assert merge_type_conflicts(db)["type_conflicts_merged"] == 1
+    types = {ty for (ty,) in db.execute(sel(Element.type).where(Element.text == "MPC"))}
+    assert types == {"method"}
+    refresh_all_display_names(db)
+    assert db.get(Concept, meth.id).display_name == "MPC"
+
+
+def test_rule_extractor_v15_adjective_with_generic_tail():
+    ex = RuleExtractor()
+    p = PaperText(1, "Hierarchical approach to contact-rich tasks",
+                  "We propose a hybrid approach and a learning-based method for dexterous tasks such as "
+                  "peg insertion tasks. Our diffusion policy method is evaluated on assembly tasks.")
+    keys = {canonical_key(e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    assert not keys & {"hierarchical", "contact rich", "hybrid", "learning based", "dexterous"}
+    assert {"peg insertion", "assembly", "diffusion policy"} <= keys

@@ -94,6 +94,9 @@ class DomainPaper(Base):
     domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id", ondelete="CASCADE"), index=True)
     added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Set when the domain's relevance rule rejects the paper (reason: no_any / no_context / excluded).
+    # The link is kept so a looser rule can bring the paper back without re-fetching it.
+    excluded: Mapped[str | None] = mapped_column(String(32), index=True)
 
 
 class IngestCursor(Base):

@@ -14,8 +14,9 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from rae.backtest.metrics import auc, ndcg_at_k, precision_at_k
+from rae.backtest.metrics import auc, ndcg_at_k, precision_at_k, stratified_auc
 from rae.core.corpus import CorpusView
+from rae.core.text import canonical_key
 from rae.db.models import BacktestRun, Topic, WeightProfile
 from rae.scoring.features import DIMENSIONS
 from rae.snapshot import build_snapshot
@@ -25,11 +26,15 @@ log = logging.getLogger(__name__)
 
 
 def realised(topic: Topic, future: CorpusView) -> list[int]:
+    """Future papers that combine all components: extracted together, or mentioned together in the title /
+    abstract (the same raw-text test that decides at the cutoff whether a pair is still open)."""
     cids = [c["concept_id"] for c in topic.components]
     if topic.kind == "missing_mechanism":
         theory = set(future.concepts_of_type("theory"))
         return sorted(p for p in future.cooc(*cids) if future.paper_concepts.get(p, set()) & theory)
-    return sorted(future.cooc(*cids))
+    extra = {c["concept_id"]: {canonical_key(c["name"])} for c in topic.components}
+    mentioned = future.mention_papers(cids, extra)
+    return sorted(future.cooc(*cids) | set.intersection(*mentioned.values()))
 
 
 def evaluate(s: Session, snapshot_id: int, future: CorpusView, ks: tuple[int, ...]) -> dict:
@@ -37,6 +42,13 @@ def evaluate(s: Session, snapshot_id: int, future: CorpusView, ks: tuple[int, ..
                                                 Topic.duplicate_of.is_(None))))
     if not topics:
         return {"n_candidates": 0}
+    # one pass over the future texts for every component (surface forms: future elements + the name used
+    # at the cutoff), instead of one pass per topic
+    extra: dict[int, set[str]] = {}
+    for t in topics:
+        for c in t.components:
+            extra.setdefault(c["concept_id"], set()).add(canonical_key(c["name"]))
+    future.mention_papers(list(extra), extra)
     y = np.zeros(len(topics))
     for i, t in enumerate(topics):
         hits = realised(t, future)
@@ -51,8 +63,16 @@ def evaluate(s: Session, snapshot_id: int, future: CorpusView, ks: tuple[int, ..
     res: dict = {"n_candidates": len(topics), "n_realised": int(y.sum()), "base_rate": base,
                  "auc": {"model": auc(score, y), "popularity": auc(pop, y), "novelty_only": auc(nov, y)},
                  "feature_auc": {d: auc(np.array([t.features.get(d, 0.0) for t in topics]), y) for d in DIMENSIONS}}
+    # Does the ranking carry information beyond plain popularity? AUC inside popularity deciles.
+    res["auc_within_popularity_deciles"] = {
+        "model": stratified_auc(score, y, np.log1p(pop)),
+        **{d: stratified_auc(np.array([t.features.get(d, 0.0) for t in topics]), y, np.log1p(pop)) for d in DIMENSIONS},
+    }
+    tie = np.random.default_rng(1).random(len(topics))
     for name, sc in (("model", score), ("popularity", pop), ("novelty_only", nov), ("random", rand)):
-        order = np.argsort(-sc, kind="mergesort")
+        # ties are broken at random: a stable sort would silently fall back to the generation order,
+        # which is itself a (plausibility) ranking and made constant baselines look strong
+        order = np.lexsort((tie, -sc))
         res[name] = {f"p@{k}": precision_at_k(order, y, k) for k in ks}
         res[name].update({f"ndcg@{k}": ndcg_at_k(order, y, k) for k in ks})
     for k in ks:

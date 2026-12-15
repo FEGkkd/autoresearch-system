@@ -16,7 +16,8 @@ STOPWORDS = frozenset(
     work study show shows shown demonstrate demonstrates results result using use used based towards toward
     via et al i e g ie eg one two three first second third further however thus therefore here there
     across about up down out off only own same so too just over again once since until because during before
-    after above below through upon whether among against per etc""".split()
+    after above below through upon whether among against per etc four five six seven eight nine ten eleven
+    twelve dozen dozens hundred hundreds""".split()
 )
 
 _VERB_STEMS = """improve increase reduce decrease achieve outperform enable show demonstrate require learn train
@@ -25,7 +26,7 @@ generate produce predict enhance surpass exceed boost fail degrade struggle suff
 consider study investigate explore apply obtain compute estimate perform make take enable support capture
 transfer adapt generalize scale operate deploy run reach attain match lack need suggest indicate reveal
 observe find prove derive validate verify extend integrate employ adopt rely bridge mitigate
-alleviate""".split()
+alleviate garner attract gain receive draw use utilize""".split()
 VERBS = frozenset(
     {v for st in _VERB_STEMS for v in (st, st + "s", st + "d", st + "ed", st + "es", st + "ing",
                                          (st[:-1] + "ing") if st.endswith("e") else st + "ing")}
@@ -72,20 +73,50 @@ def singularize(w: str) -> str:
     return w
 
 
+ADJ_TO_NOUN = {"robotic": "robot", "robotics": "robot", "multifingered": "multi fingered",
+               "multifinger": "multi finger",
+               # closed compounds written both ways ("finetuning" / "fine-tuning")
+               "finetuning": "fine tuning", "finetune": "fine tune", "finetuned": "fine tuned",
+               "pretraining": "pre training", "pretrain": "pre train", "pretrained": "pre trained",
+               "teleoperated": "teleoperation", "sim2real": "sim to real"}
+
 LEADING_MODIFIERS = frozenset("""real novel new various different several existing standard typical challenging
 complex diverse general generic proposed simple efficient effective robust accurate prior previous current
 recent modern conventional traditional classical popular common unknown unseen given specific
 physical""".split())
 
 
+# Trailing words that only say "this is a kind of method/problem": "machine learning techniques" and
+# "assembly tasks" denote the same concept as "machine learning" and "assembly".
+GENERIC_TAILS = frozenset("""technique method approach algorithm framework paradigm scheme strategy task problem
+pipeline methodology""".split())
+
+
+def normalized_tokens(text: str) -> list[str]:
+    """Token stream on which concept keys are defined (ascii, lower case, singular, no stopwords but "of").
+    Every canonical key is a contiguous run of the normalised tokens of its phrase, so a key can be looked
+    up in the normalised tokens of a whole abstract."""
+    out: list[str] = []
+    for t in tokenize(unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()):
+        for u in ADJ_TO_NOUN.get(t, t).split():
+            u = singularize(u)
+            if u not in STOPWORDS or u == "of":
+                out.append(u)
+    return out
+
+
 def canonical_key(phrase: str) -> str:
-    """Canonical concept key: lowercase, ascii, singularised content words (order kept)."""
-    toks = [singularize(t) for t in tokenize(unicodedata.normalize("NFKD", phrase).encode("ascii", "ignore").decode())]
-    toks = [t for t in toks if t not in STOPWORDS or t in {"of"}]
+    """Canonical concept key: lowercase, ascii, singularised content words (order kept), without leading
+    modifiers ("novel", "complex") or generic tails ("techniques", "tasks")."""
+    toks = normalized_tokens(phrase)
     while toks and (toks[0] in STOPWORDS or (toks[0] in LEADING_MODIFIERS and len(toks) > 1)):
         toks.pop(0)
     while toks and toks[-1] in STOPWORDS:
         toks.pop()
+    while len(toks) > 1 and toks[-1] in GENERIC_TAILS:
+        toks.pop()
+        while toks and toks[-1] in STOPWORDS:
+            toks.pop()
     return " ".join(toks)[:250]
 
 
@@ -146,15 +177,32 @@ def stable_hash(*parts: object, n: int = 16) -> str:
 _phrase_break = re.compile(r"[,;:()\[\]{}\"“”]|(?<!\w)-(?!\w)|\s(?:and|or|but|while|which|that|whereas)\s", re.I)
 
 
+_LY_KEEP = frozenset("assembly family anomaly supply butterfly poly monopoly reply italy jelly belly".split())
+CLAUSE_WORDS = frozenset("""whereas whilst although though despite unlike ensure ensures ensuring encode encodes encoding
+manipulate manipulates manipulating offer offers offering controlling allowing aims aim aiming thereby hence
+providing remains toward towards via""".split())
+
+
+def _keep_in_phrase(word: str) -> bool:
+    w = word.lower()
+    if w in PHRASE_BREAK or w in CLAUSE_WORDS:
+        return False
+    if not any(c.isalpha() for c in w):  # pure numbers / percentages break phrases
+        return False
+    if len(w) > 4 and w.endswith("ly") and w not in _LY_KEEP:  # adverbs ("stably", "fully")
+        return False
+    return True
+
+
 def candidate_phrases(sentence: str, max_words: int = 5) -> Iterator[tuple[int, int, str]]:
     """RAKE-style candidate keyphrases with exact offsets inside ``sentence``."""
     for chunk_m in re.finditer(r"[^,;:()\[\]{}\"]+", sentence):
         chunk = chunk_m.group(0)
         base = chunk_m.start()
-        words = list(re.finditer(r"[A-Za-z][A-Za-z0-9\-]*", chunk))
+        words = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9\-]*", chunk))
         run: list[re.Match[str]] = []
         for w in words + [None]:  # type: ignore[list-item]
-            if w is not None and w.group(0).lower() not in PHRASE_BREAK:
+            if w is not None and _keep_in_phrase(w.group(0)):
                 run.append(w)
                 continue
             if run:

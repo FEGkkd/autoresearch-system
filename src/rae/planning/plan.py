@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from sqlalchemy.orm import Session
 
 from rae.core.corpus import CorpusView
@@ -21,7 +22,14 @@ def _paper_ref(s: Session, pid: int) -> dict[str, Any]:
     return {"paper_id": pid, "title": p.title, "year": p.year, "url": p.url, "doi": p.doi, "is_demo": p.is_demo}
 
 
-def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int], k: int) -> list[tuple[int, int]]:
+def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int], k: int,
+                specific: bool = False, near: list[int] | None = None, min_co: int = 1,
+                prefer_named: bool = False, related: list[int] | None = None) -> list[tuple[int, int]]:
+    """Concepts of ``type_`` that co-occur with ``cids``. ``specific`` ranks by co-papers / sqrt(support), so
+    that "deep learning" does not beat a named baseline that is used on exactly this problem; ``near``
+    prefers concepts sharing a word stem with those concepts ("grasp success rate" for "stable grasping");
+    ``related`` prefers concepts that also co-occur with those concepts (for baselines: methods used on the
+    problem that are discussed alongside the proposed method, i.e. its direct competitors)."""
     papers: set[int] = set()
     for c in cids:
         papers |= view.concept_papers.get(c, set())
@@ -30,7 +38,25 @@ def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int]
         for c in view.paper_concepts.get(pid, ()):
             if c not in exclude and view.type_of(c) == type_:
                 counts[c] = counts.get(c, 0) + 1
-    return sorted(counts.items(), key=lambda x: -x[1])[:k]
+    stems = {w[:5] for c in (near or []) for w in view.concepts[c][1].split() if len(w) > 3}
+    rel_papers: set[int] = set()
+    for c in related or []:
+        rel_papers |= view.concept_papers.get(c, set())
+
+    def rank(item: tuple[int, int]) -> float:
+        c, n = item
+        r = n / np.sqrt(max(1, view.support[c])) if specific else float(n)
+        if stems and {w[:5] for w in view.concepts[c][1].split()} & stems:
+            r *= 3.0
+        if rel_papers:  # papers discussing c together with the proposed method (anywhere, not on this problem)
+            r *= 1.0 + len(view.concept_papers.get(c, set()) & rel_papers)
+        disp = view.name(c)
+        if prefer_named and (any(ch.isupper() for ch in disp[1:]) or any(ch.isdigit() for ch in disp)):
+            r *= 2.0  # "YCB", "DexGraspNet", "Isaac Gym" over "demonstrations"
+        return -r
+
+    items = [(c, n) for c, n in counts.items() if n >= min_co]
+    return sorted(items, key=rank)[:k]
 
 
 def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, Any]:
@@ -42,9 +68,13 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     problems = [c["concept_id"] for c in by_type.get("problem", [])] or cids
     methods = [c["concept_id"] for c in by_type.get("method", [])]
     exclude = set(cids)
-    baselines = _neighbours(view, problems, "method", exclude, 5)
-    datasets = _neighbours(view, problems, "dataset", exclude, 5)
-    metrics = _neighbours(view, problems + methods, "variable", exclude, 5)
+    # baselines: methods actually used on this problem by several papers (not one-off names)
+    rel = methods or None
+    baselines = (_neighbours(view, problems, "method", exclude, 5, specific=True, min_co=2, related=rel)
+                 or _neighbours(view, problems, "method", exclude, 5, related=rel))
+    datasets = (_neighbours(view, problems, "dataset", exclude, 5, min_co=2, prefer_named=True, related=rel)
+                or _neighbours(view, problems, "dataset", exclude, 5, prefer_named=True, related=rel))
+    metrics = _neighbours(view, problems, "variable", exclude, 5, near=problems)
     theories = _neighbours(view, methods or cids, "theory", exclude, 3)
     background = []
     for c in cids:
@@ -55,10 +85,16 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     risks = []
     if feats.get("n_datasets", 0) < 1:
         risks.append("No dataset/benchmark is linked to the target problem in the corpus; data collection may be needed.")
+    if feats.get("near_cooc", 0) >= 1:
+        risks.append(f"Closely related variants are already combined in up to {int(feats['near_cooc'])} paper(s) "
+                     "(broader/narrower names of the same method or problem): check them before starting.")
     if feats.get("recent_competitors", 0) >= 3:
         risks.append(f"{int(feats['recent_competitors'])} recent papers combine the method with closely related problems (competition).")
     if feats.get("plausibility", 0) < 0.2:
         risks.append("Weak structural evidence that the components fit together; treat as exploratory.")
+    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and methods:
+        risks.append(f"Novelty is judged on the {len(view.papers)} title/abstract records in this corpus only: run a "
+                     "targeted search (arXiv, Semantic Scholar, the last two conference cycles) before committing.")
     if (topic.confidence or 0) < 0.4:
         risks.append("Low confidence: components are thinly supported in the extracted corpus.")
     name = lambda x: view.name(x)  # noqa: E731

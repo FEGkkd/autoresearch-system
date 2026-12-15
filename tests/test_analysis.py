@@ -101,3 +101,128 @@ def test_large_candidate_cap(db, demo_domain):
                           gen=GenerationConfig(min_support=1, max_pair_cooc=3, max_candidates=50))
     assert snap.stats["topics"]["generated"] <= 50
     assert db.get(Snapshot, snap.id).status == "done"
+
+
+def test_short_corpus_momentum_and_percentile_plausibility(db, demo_domain):
+    """A corpus spanning ~2 years must still have a 'recent' window (momentum used to be constant 0.5)."""
+    from datetime import date
+
+    from rae.scoring.features import FeatureContext
+
+    v = CorpusView.load(db, demo_domain.id, start=date(2024, 1, 1))
+    assert v.span_days < 800
+    ctx = FeatureContext(v, 3)
+    mom = np.array(list(ctx.momentum_c.values()))
+    assert mom.std() > 0.01 and ctx.windows["recent_days"] < v.span_days
+    pos = ctx.plaus[ctx.plaus > 0]
+    assert pos.max() == 1.0 and 0.4 < float(np.median(pos)) < 0.6  # uniform spread, same order as raw
+    i, j = np.unravel_index(np.argmax(ctx.plaus_raw), ctx.plaus_raw.shape)
+    assert ctx.plaus[i, j] == 1.0
+
+
+def test_field_wide_problem_is_not_paired():
+    from types import SimpleNamespace
+
+    from rae.topics.generate import _pairable_problems, _specific_methods
+
+    keys = {1: "dexterous manipulation", 2: "generalization", 3: "hand manipulation", 4: "dexterous robot manipulation",
+            5: "contact rich manipulation", 6: "dexterous"}
+    sup = {1: 600, 2: 140, 3: 120, 4: 100, 5: 90, 6: 50}
+    concepts = {c: ("problem", k, k) for c, k in keys.items()}
+    concepts.update({10: ("method", "manipulation policy", ""), 11: ("method", "diffusion policy", ""),
+                     12: ("method", "learning dexterous manipulation", "")})
+    view = SimpleNamespace(papers=range(4500), support=sup, concepts=concepts)
+    ctx = SimpleNamespace(view=view, P=list(sup), M=[10, 11, 12])
+    ok = _pairable_problems(ctx, GenerationConfig())
+    # the field itself, and problems made only of field words + filler, are not paired
+    assert list(ok) == [False, True, True, False, True, False]
+    assert list(_specific_methods(ctx, GenerationConfig())) == [False, True, False]
+    sup2 = {1: 100, 2: 90, 3: 80, 4: 60, 5: 50}  # no outlier (demo-like): keep everything
+    view2 = SimpleNamespace(papers=range(600), support=sup2, concepts=concepts)
+    ctx2 = SimpleNamespace(view=view2, P=list(sup2))
+    assert _pairable_problems(ctx2, GenerationConfig()).all()
+
+
+def test_lexical_relatives_lower_novelty():
+    from types import SimpleNamespace
+
+    from rae.scoring.features import _lexical_relatives
+
+    names = {1: "reinforcement learning", 2: "deep reinforcement learning", 3: "model reinforcement learning",
+             4: "diffusion policy", 5: "learning"}
+    v = SimpleNamespace(concepts={c: ("method", k, k) for c, k in names.items()})
+    rel = _lexical_relatives(v, [1, 2, 3, 4, 5])
+    assert set(rel[0]) == {1, 2} and 0 in rel[1] and 3 not in rel
+
+
+def test_raw_text_co_mentions_count_as_done(db, demo_domain):
+    """A pair that extraction never linked but whose words co-occur in a title/abstract is not 'new'."""
+    from rae.ingest.service import IngestStats, upsert_paper
+    from rae.scoring.features import FeatureContext
+    from rae.sources.base import RawPaper
+
+    v0 = CorpusView.load(db, demo_domain.id)
+    ctx0 = FeatureContext(v0, 3)
+    i, j = np.argwhere((ctx0.C_MP == 0) & (ctx0.T_MP == 0) & (ctx0.plaus > 0))[0]
+    m, p = v0.name(ctx0.M[i]), v0.name(ctx0.P[j])
+    upsert_paper(db, demo_domain, RawPaper("demo", "demo:mention", "[DEMO] A short note",
+                                           f"In passing we remark that {m} might matter for {p}.",
+                                           published_date=v0.max_date), IngestStats(), is_demo=True)
+    db.commit()
+    v1 = CorpusView.load(db, demo_domain.id)  # the new paper has no extracted elements at all
+    ctx1 = FeatureContext(v1, 3)
+    assert ctx1.C_MP[i, j] == 0 and ctx1.T_MP[i, j] >= 1
+    f = ctx1.features("method_problem", [ctx0.M[i], ctx0.P[j]])
+    assert f["cooc_all"] == 0 and f["cooc_text"] >= 1 and f["novelty"] < 0.6
+
+
+def test_novelty_gate_blocks_crowded_neighbourhoods(db, demo_domain):
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=10)
+    pairs = list(db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.kind == "method_problem")))
+    assert pairs and all(t.features["near_cooc"] <= 2 and t.features["cooc_text"] == 0 for t in pairs)
+    snap2 = build_snapshot(db, demo_domain.id, paradigm_target=10, gen=GenerationConfig(max_near_cooc=None))
+    n2 = len(db.scalars(select(Topic).where(Topic.snapshot_id == snap2.id, Topic.kind == "method_problem")).all())
+    assert n2 >= len(pairs)
+
+
+def test_diversify_limits_repeats_of_one_component():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import diversify
+
+    def row(i, m, p):
+        return SimpleNamespace(id=i, components=[{"concept_id": m, "type": "method"}, {"concept_id": p, "type": "problem"}])
+
+    rows = [row(i, 100 + i, 1) for i in range(5)] + [row(9, 200, 2)]
+    out = [r.id for r in diversify(rows, 3)]
+    assert out == [0, 1, 2, 9, 3, 4]
+
+
+def test_paradigm_transfer_represents_its_pair(db, demo_domain):
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=10)
+    topics = {t.id: t for t in db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.tier >= 2))}
+    transfers = [t for t in topics.values() if t.kind == "paradigm_transfer"]
+    assert transfers
+    for t in transfers:
+        if t.duplicate_of is not None:  # never hidden behind the plain pair with the same components
+            assert topics[t.duplicate_of].kind != "method_problem" or (
+                topics[t.duplicate_of].total_score > t.total_score)
+    assert any(t.rank is not None for t in transfers)
+
+
+def test_diversify_same_pair_and_promote_kinds():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import diversify, promote_kinds
+
+    def row(i, m, p, o=None, kind="method_problem"):
+        comps = [{"concept_id": m, "type": "method"}, {"concept_id": p, "type": "problem"}]
+        if o:
+            comps.append({"concept_id": o, "type": "object"})
+        return SimpleNamespace(id=i, kind=kind, components=comps)
+
+    rows = [row(1, 10, 20, 30, "method_problem_object"), row(2, 10, 20, 31, "method_problem_object"), row(3, 11, 21)]
+    assert [r.id for r in diversify(rows, 3)] == [1, 3, 2]
+    rows = [row(i, 100 + i, 200 + i) for i in range(8)] + [row(50, 300, 400, kind="paradigm_transfer")]
+    out = [r.id for r in promote_kinds(rows, {"paradigm_transfer": 3})]
+    assert out[2] == 50 and sorted(out) == sorted(r.id for r in rows)

@@ -75,28 +75,42 @@ class OpenAlexSource:
 
     def fetch_page(self, query: str, cursor: dict[str, Any] | None, page_size: int, since: date | None = None,
                    until: date | None = None) -> FetchPage:
-        """``query`` goes to OpenAlex full-text ``search`` (supports AND / OR / NOT and "phrases")."""
+        """``query`` is matched against title + abstract (``title_and_abstract.search``; supports AND / OR /
+        NOT and "phrases", but no commas). OpenAlex requires an API key for cursor paging; without one we use
+        ``page=`` paging, which OpenAlex caps at 10,000 results per query: split long windows if
+        ``total`` exceeds that."""
         s = get_settings()
-        filters = ["has_abstract:true"]
+        if "," in query:
+            raise ValueError("OpenAlex filter queries cannot contain commas; use OR")
+        filters = ["has_abstract:true", f"title_and_abstract.search:{query}"]
         if since:
             filters.append(f"from_publication_date:{since.isoformat()}")
         if until:
             filters.append(f"to_publication_date:{until.isoformat()}")
         if self.extra_filter:
             filters.append(self.extra_filter)
-        params: dict[str, Any] = {
-            "search": query,
-            "filter": ",".join(filters),
-            "sort": "publication_date:desc",
-            "per-page": min(page_size, 200),
-            "cursor": (cursor or {}).get("cursor", "*"),
-        }
+        per_page = min(page_size, 200)
+        params: dict[str, Any] = {"filter": ",".join(filters), "sort": "publication_date:desc", "per-page": per_page}
         if s.contact_email:
             params["mailto"] = s.contact_email
-        if s.openalex_api_key:
+        use_cursor = bool(s.openalex_api_key)
+        if use_cursor:
             params["api_key"] = s.openalex_api_key
+            params["cursor"] = (cursor or {}).get("cursor", "*")
+        else:
+            page_no = int((cursor or {}).get("page", 1))
+            params["page"] = page_no
         data = self.http.get_json(API, params)
         papers = [p for p in (parse_work(w) for w in data.get("results", [])) if p]
-        nxt = (data.get("meta") or {}).get("next_cursor")
         total = (data.get("meta") or {}).get("count")
-        return FetchPage(papers=papers, next_cursor={"cursor": nxt} if nxt and papers else None, total=total)
+        if not use_cursor and total and total > 10_000:
+            raise RuntimeError(f"OpenAlex window has {total} hits; page paging stops at 10,000, so papers would be "
+                               "missed. Split the date window or set RAE_OPENALEX_API_KEY.")
+        if use_cursor:
+            nxt = (data.get("meta") or {}).get("next_cursor")
+            next_cursor = {"cursor": nxt} if nxt and papers else None
+        else:
+            reachable = min(total or 0, 10_000)
+            done = not papers or page_no * per_page >= reachable
+            next_cursor = None if done else {"page": page_no + 1}
+        return FetchPage(papers=papers, next_cursor=next_cursor, total=total)

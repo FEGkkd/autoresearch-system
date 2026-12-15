@@ -33,3 +33,22 @@ def auc(scores: np.ndarray, y: np.ndarray) -> float | None:
             ranks[m] = ranks[m].mean()
     r_pos = ranks[: len(pos)].sum()
     return float((r_pos - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
+
+
+def stratified_auc(scores: np.ndarray, y: np.ndarray, strata: np.ndarray, n_bins: int = 10) -> float | None:
+    """AUC computed inside quantile bins of ``strata`` (e.g. popularity) and averaged, weighted by the number of
+    positive-negative pairs per bin. Answers: does the score predict *beyond* the stratifying variable?"""
+    if len(scores) == 0:
+        return None
+    edges = np.unique(np.quantile(strata, np.linspace(0, 1, n_bins + 1)))
+    bins = np.clip(np.searchsorted(edges, strata, side="right") - 1, 0, max(0, len(edges) - 2))
+    num = den = 0.0
+    for b in np.unique(bins):
+        m = bins == b
+        a = auc(scores[m], y[m])
+        if a is None:
+            continue
+        w = float(y[m].sum() * (m.sum() - y[m].sum()))
+        num += a * w
+        den += w
+    return num / den if den else None

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date
 from itertools import combinations
 
 import numpy as np
@@ -26,11 +27,21 @@ log = logging.getLogger(__name__)
 class GenerationConfig:
     min_support: int = 3
     max_pair_cooc: int = 0  # 0 = only never-combined pairs; 1 = also "under-explored"
+    # novelty gate: at most this many papers may combine a broader/narrower variant of the pair
+    # ("flow matching" x "contact-rich manipulation" blocks "flow matching" x "contact-rich dexterous
+    # manipulation"). None disables the gate.
+    max_near_cooc: int | None = 2
     max_candidates: int = 200_000
     triple_beam: int = 2000  # how many top pairs to extend with objects
     objects_per_pair: int = 5
+    max_object_share: float = 0.04  # objects in more than 4% of papers ("dexterous hands") add nothing
     methods_per_problem: int = 12  # for method-combination candidates
     per_paradigm: int = 25
+    # A problem that is mentioned by more than this share of the corpus AND by far more papers than the
+    # next problems (``field_problem_ratio`` x the 5th largest) is the field itself ("dexterous manipulation"
+    # in a dexterous-hand corpus): "apply X to <the whole field>" is not a topic, so it is not paired.
+    max_problem_share: float = 0.05
+    field_problem_ratio: float = 3.0
     weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     persist_unfiltered: bool = False
 
@@ -51,12 +62,62 @@ class Candidate:
         return self.kind + ":" + "-".join(str(c) for c in sorted(self.comps))
 
 
+def _pairable_problems(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    ok = _field_ok(ctx, cfg)
+    fw = _field_words(ctx, cfg)
+    return ok & np.array([_is_specific(ctx.view.concepts[p][1], fw) for p in ctx.P], dtype=bool)
+
+
+def _field_ok(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    v = ctx.view
+    n = max(1, len(v.papers))
+    sup = np.array([v.support[p] for p in ctx.P], dtype=float)
+    if len(sup) < 5:
+        return np.ones(len(sup), dtype=bool)
+    fifth = float(np.sort(sup)[::-1][4])
+    field_wide = (sup / n > cfg.max_problem_share) & (sup >= cfg.field_problem_ratio * max(1.0, fifth))
+    return ~field_wide
+
+
+FILLER_HEADS = frozenset("""policy policies approach model method framework task learning system representation
+planner controller strategy technique algorithm network agent""".split())
+
+
+def _field_words(ctx: FeatureContext, cfg: GenerationConfig) -> set[str]:
+    """Words of the field-wide problem(s), e.g. {dexterous, manipulation} in a dexterous-hand corpus."""
+    wide = ~_field_ok(ctx, cfg)
+    return {w for j in np.where(wide)[0] for w in ctx.view.concepts[ctx.P[j]][1].split()}
+
+
+def _is_specific(key: str, field_words: set[str]) -> bool:
+    """False for concepts made only of field words and filler ("manipulation policy", "learning dexterous
+    manipulation", "dexterous" in a dexterous-hand corpus): pairing them says nothing."""
+    from rae.core.text import STOPWORDS
+    from rae.extract.lexicon import GENERIC_MODIFIERS
+
+    toks = [t for t in key.split() if t not in STOPWORDS]
+    filler = field_words | GENERIC_MODIFIERS | FILLER_HEADS
+    return bool(toks) and not all(t in filler for t in toks)
+
+
+def _specific_methods(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    fw = _field_words(ctx, cfg)
+    return np.array([_is_specific(ctx.view.concepts[m][1], fw) for m in ctx.M], dtype=bool)
+
+
+def _near_ok(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    if cfg.max_near_cooc is None:
+        return np.ones_like(ctx.NEAR, dtype=bool)
+    return ctx.NEAR <= cfg.max_near_cooc
+
+
 def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.M or not ctx.P:
         return
     C, PL = ctx.C_MP, ctx.plaus
-    mask = (C <= cfg.max_pair_cooc) & (PL > 0)
+    mask = ((C <= cfg.max_pair_cooc) & (ctx.T_MP <= cfg.max_pair_cooc) & (PL > 0) & _near_ok(ctx, cfg)
+            & _pairable_problems(ctx, cfg)[None, :] & _specific_methods(ctx, cfg)[:, None])
     idx = np.argwhere(mask)
     order = np.argsort(-PL[mask])[: cfg.max_candidates]
     for o in order:
@@ -70,19 +131,37 @@ def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
         )
 
 
+OBJECT_FILLER = frozenset("""hand robot arm sensor gripper manipulator device system object platform actuator motor
+finger glove skin soft human user""".split())
+
+
+def _specific_objects(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    """Objects that narrow a topic: not in more than ``max_object_share`` of papers and not only field words
+    plus a generic object noun ("dexterous hands", "sensor", "arm" say nothing in a dexterous-hand corpus)."""
+    v = ctx.view
+    n = max(1, len(v.papers))
+    share_ok = n < 1000  # shares are noisy on small corpora
+    fw = _field_words(ctx, cfg) | OBJECT_FILLER
+    return np.array([(share_ok or v.support[o] / n <= cfg.max_object_share) and _is_specific(v.concepts[o][1], fw)
+                     for o in ctx.O], dtype=bool)
+
+
 def _triples(ctx: FeatureContext, cfg: GenerationConfig, top_pairs: list[Candidate]) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.O:
         return
     C_PO = v.incidence(ctx.P, ctx.O)
+    ok = _specific_objects(ctx, cfg)
+    sup_o = np.sqrt(np.maximum(1.0, np.array([v.support[o] for o in ctx.O], dtype=float)))
     for cand in top_pairs[: cfg.triple_beam]:
         m, p = cand.comps
         row = C_PO[ctx.pi[p]]
-        for k in np.argsort(-row)[: cfg.objects_per_pair]:
-            if row[k] < 2:
+        spec = np.where(ok & (row >= 2), row / sup_o, 0.0)  # objects typical *of this problem*, not of the field
+        for k in np.argsort(-spec)[: cfg.objects_per_pair]:
+            if spec[k] <= 0:
                 break
             o = ctx.O[k]
-            if v.cooc(m, p, o):
+            if v.cooc(m, p, o) or set.intersection(*v.mention_papers([m, p, o]).values()):
                 continue
             yield Candidate(
                 "method_problem_object", [m, p, o],
@@ -96,13 +175,18 @@ def _combinations(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candid
     if len(ctx.M) < 2 or not ctx.P:
         return
     C_MM = v.incidence(ctx.M, ctx.M)
+    ok = _pairable_problems(ctx, cfg)
     for j, p in enumerate(ctx.P):
+        if not ok[j]:
+            continue
         col = ctx.C_MP[:, j]
         top = [i for i in np.argsort(-col)[: cfg.methods_per_problem] if col[i] >= 2]
         for a, b in combinations(top, 2):
             if C_MM[a, b] > 0:
                 continue
             m1, m2 = ctx.M[a], ctx.M[b]
+            if set.intersection(*v.mention_papers([m1, m2, p]).values()):
+                continue
             yield Candidate(
                 "method_combination", [m1, m2, p],
                 f"Combining {v.name(m1)} and {v.name(m2)} for {v.name(p)}",
@@ -123,6 +207,9 @@ def _paradigm_transfers(s: Session, snapshot_id: int, ctx: FeatureContext, cfg: 
         own = {x["concept_id"] for x in (par.signature or {}).get("problem", [])}
         row = ctx.plaus[i].copy()
         row[ctx.C_MP[i] > 0] = 0
+        row[ctx.T_MP[i] > cfg.max_pair_cooc] = 0
+        row[~_near_ok(ctx, cfg)[i]] = 0
+        row[~_pairable_problems(ctx, cfg)] = 0
         n = 0
         for j in np.argsort(-row):
             if row[j] <= 0 or n >= cfg.per_paradigm:
@@ -160,7 +247,7 @@ def _from_findings(s: Session, snapshot_id: int, view: CorpusView) -> Iterator[C
 def component_evidence(view: CorpusView, comps: list[int], k: int = 5) -> dict[str, list[int]]:
     out = {}
     for c in comps:
-        papers = sorted(view.concept_papers.get(c, ()), key=lambda p: (view.papers[p].published_date or 0, p),
+        papers = sorted(view.concept_papers.get(c, ()), key=lambda p: (view.papers[p].published_date or date.min, p),
                         reverse=True)
         out[str(c)] = papers[:k]
     return out
