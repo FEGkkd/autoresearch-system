@@ -332,3 +332,34 @@ def test_review_carries_over_to_a_rebuilt_snapshot(db, demo_domain):
     t_new = db.scalars(select(Topic).where(Topic.snapshot_id == new.id, Topic.title == t_old.title,
                                            Topic.kind == t_old.kind)).first()
     assert t_new.llm_review["verdict"] == "weak"
+
+
+def test_promising_review_claims_its_pair_slot(db, demo_domain, tmp_path):
+    from rae.scoring.llm_review import import_reviews
+    from rae.topics.dedup import dedup_and_rank
+
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    ranked = list(db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.rank.is_not(None))
+                             .order_by(Topic.rank)))
+    low = ranked[-1]
+    import_reviews(db, [{"topic_id": low.id, "verdict": "promising", "coherent": True}], "test")
+    dedup_and_rank(db, snap.id)
+    db.commit()
+    db.expire_all()
+    assert db.get(Topic, low.id).rank == 1
+
+
+def test_plan_metrics_and_datasets_are_measurable_and_named(db, demo_domain):
+    from rae.core.corpus import CorpusView
+    from rae.planning.plan import _dataset_ok, _metric_ok, deterministic_plan
+
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    view = CorpusView.load(db, demo_domain.id)
+    by_key = {k: cid for cid, (_, k, _) in view.concepts.items()}
+    for k in ("contact", "dexterity", "diversity"):
+        if k in by_key:
+            assert not _metric_ok(view, by_key[k])
+    for t in db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.rank <= 5)):
+        plan = deterministic_plan(db, t, view)
+        assert all(_metric_ok(view, m["concept_id"]) for m in plan["metrics"])
+        assert all(_dataset_ok(view, d["concept_id"]) for d in plan["datasets"])

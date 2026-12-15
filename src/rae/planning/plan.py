@@ -68,6 +68,26 @@ def _informative(view: CorpusView, c: int) -> bool:
     return bool(toks) and not all(t in GENERIC or t in GENERIC_MODIFIERS or t in FILLER_HEADS for t in toks)
 
 
+# Heads that name a property, not a measurement ("dexterity", "diversity", "contact" were picked as the primary
+# metric in round 11), and the single words that are measurements on their own.
+PROPERTY_HEADS = {"contact", "dexterity", "diversity", "compliance", "performance", "sample", "energy", "safety"}
+SINGLE_WORD_METRICS = {"accuracy", "latency", "precision", "recall", "throughput", "error", "errors", "rmse"}
+# Collection nouns: "demonstrations", "spiral trajectories", "5-shot demonstrations" are not datasets unless
+# they carry a name ("DexGraspNet", "YCB objects", "OakInk2 demonstrations").
+COLLECTION_HEADS = {"demonstrations", "demonstration", "trajectories", "trajectory", "datasets", "dataset", "data",
+                    "episodes", "samples", "videos", "recordings"}
+
+
+def _dataset_ok(view: CorpusView, c: int) -> bool:
+    disp = view.name(c)
+    toks = view.concepts[c][1].split()
+    if not toks or toks[-1] not in COLLECTION_HEADS:
+        return _informative(view, c)
+    words = disp.split()
+    return any(any(ch.isupper() for ch in w[1:]) or (w[:1].isupper() and any(ch.isdigit() for ch in w))
+               or (w.isupper() and len(w) > 1) for w in words)
+
+
 def _metric_ok(view: CorpusView, c: int) -> bool:
     """A usable metric: a short noun phrase ending in a measure word, seen in at least two papers
     ("grasp success rate"), not a clause fragment ("coordinating contacts", "grasp stability affect real-time")."""
@@ -77,14 +97,11 @@ def _metric_ok(view: CorpusView, c: int) -> bool:
     toks = view.concepts[c][1].split()
     if not 1 <= len(toks) <= 4 or view.support.get(c, 0) < 2:
         return False
-    if toks[-1] not in HEADS["variable"]:
+    if toks[-1] not in HEADS["variable"] or toks[-1] in PROPERTY_HEADS:
+        return False
+    if len(toks) == 1 and toks[0] not in SINGLE_WORD_METRICS:  # "contact", "force" alone are not measurable
         return False
     return not any(t in VERBS or (t.endswith("ing") and t not in NOUN_GERUNDS) for t in toks)
-
-
-def _prefer(items: list[tuple[int, int]], ok) -> list[tuple[int, int]]:
-    good = [x for x in items if ok(x[0])]
-    return good or items
 
 
 def _problem_profile(view: CorpusView, cids: list[int]) -> set[int]:
@@ -130,13 +147,15 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     alternatives = [(c, n) for c, n in _neighbours(view, methods, "method", exclude, 30, specific=True)
                     if inf(c) and view.concept_papers.get(c, set()) & prob_papers] if methods else []
     if methods and not alternatives:  # never named together: fall back to methods that solve the same problems
-        alternatives = _substitutes(view, methods, on_problem, inf)
-    baselines = alternatives[:2] + [x for x in _prefer(on_problem, inf) if x[0] not in {a for a, _ in alternatives[:2]}]
+        alternatives = _substitutes(view, methods, _neighbours(view, problems, "method", exclude, 60), inf)
+    # generic names ("policy learning", "dynamic model") are not baselines anyone can run: leave them out
+    baselines = alternatives[:2] + [x for x in on_problem if inf(x[0]) and x[0] not in {a for a, _ in alternatives[:2]}]
     baselines = baselines[:5]
-    datasets = _prefer(_neighbours(view, problems, "dataset", exclude, 15, min_co=2, prefer_named=True, related=rel)
-                       or _neighbours(view, problems, "dataset", exclude, 15, prefer_named=True, related=rel), inf)[:5]
-    metrics = _prefer(_neighbours(view, problems, "variable", exclude, 25, near=problems),
-                      lambda c: _metric_ok(view, c))[:5]
+    # only named datasets / benchmarks / simulators; none found -> the plan says data must be collected
+    datasets = [x for x in _neighbours(view, problems, "dataset", exclude, 30, prefer_named=True, related=rel)
+                if _dataset_ok(view, x[0])][:5]
+    metrics = [x for x in _neighbours(view, problems, "variable", exclude, 40, near=problems)
+               if _metric_ok(view, x[0])][:5]
     theories = _neighbours(view, methods or cids, "theory", exclude, 3)
     background = []
     for c in cids:
@@ -145,7 +164,7 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
                 background.append(_paper_ref(s, pid))
     feats = topic.features or {}
     risks = []
-    if feats.get("n_datasets", 0) < 1:
+    if feats.get("n_datasets", 0) < 1 or not datasets:
         risks.append("No dataset/benchmark is linked to the target problem in the corpus; data collection may be needed.")
     if feats.get("near_cooc", 0) >= 1:
         risks.append(f"Closely related variants are already combined in up to {int(feats['near_cooc'])} paper(s) "
@@ -162,6 +181,8 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     name = lambda x: view.name(x)  # noqa: E731
     d0 = name(datasets[0][0]) if datasets else "a small self-collected dataset"
     ok_metrics = [x for x, _ in metrics if _metric_ok(view, x)]
+    # success is what a minimal experiment can show; prefer a success measure when the problem has one
+    ok_metrics.sort(key=lambda x: "success" not in view.concepts[x][1].split())
     m0 = name(ok_metrics[0]) if ok_metrics else "task success rate"
     b = [name(x) for x, _ in baselines[:2]] or ["the strongest method in the background papers"]
     mvx = {
