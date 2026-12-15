@@ -24,10 +24,12 @@ def _paper_ref(s: Session, pid: int) -> dict[str, Any]:
 
 def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int], k: int,
                 specific: bool = False, near: list[int] | None = None, min_co: int = 1,
-                prefer_named: bool = False) -> list[tuple[int, int]]:
+                prefer_named: bool = False, related: list[int] | None = None) -> list[tuple[int, int]]:
     """Concepts of ``type_`` that co-occur with ``cids``. ``specific`` ranks by co-papers / sqrt(support), so
     that "deep learning" does not beat a named baseline that is used on exactly this problem; ``near``
-    prefers concepts sharing a word stem with those concepts ("grasp success rate" for "stable grasping")."""
+    prefers concepts sharing a word stem with those concepts ("grasp success rate" for "stable grasping");
+    ``related`` prefers concepts that also co-occur with those concepts (for baselines: methods used on the
+    problem that are discussed alongside the proposed method, i.e. its direct competitors)."""
     papers: set[int] = set()
     for c in cids:
         papers |= view.concept_papers.get(c, set())
@@ -37,12 +39,17 @@ def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int]
             if c not in exclude and view.type_of(c) == type_:
                 counts[c] = counts.get(c, 0) + 1
     stems = {w[:5] for c in (near or []) for w in view.concepts[c][1].split() if len(w) > 3}
+    rel_papers: set[int] = set()
+    for c in related or []:
+        rel_papers |= view.concept_papers.get(c, set())
 
     def rank(item: tuple[int, int]) -> float:
         c, n = item
         r = n / np.sqrt(max(1, view.support[c])) if specific else float(n)
         if stems and {w[:5] for w in view.concepts[c][1].split()} & stems:
             r *= 3.0
+        if rel_papers:
+            r *= 1.0 + len(view.concept_papers.get(c, set()) & rel_papers & papers)
         disp = view.name(c)
         if prefer_named and (any(ch.isupper() for ch in disp[1:]) or any(ch.isdigit() for ch in disp)):
             r *= 2.0  # "YCB", "DexGraspNet", "Isaac Gym" over "demonstrations"
@@ -62,10 +69,11 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     methods = [c["concept_id"] for c in by_type.get("method", [])]
     exclude = set(cids)
     # baselines: methods actually used on this problem by several papers (not one-off names)
-    baselines = (_neighbours(view, problems, "method", exclude, 5, min_co=2)
-                 or _neighbours(view, problems, "method", exclude, 5))
-    datasets = (_neighbours(view, problems, "dataset", exclude, 5, min_co=2, prefer_named=True)
-                or _neighbours(view, problems, "dataset", exclude, 5, prefer_named=True))
+    rel = methods or None
+    baselines = (_neighbours(view, problems, "method", exclude, 5, specific=True, min_co=2, related=rel)
+                 or _neighbours(view, problems, "method", exclude, 5, related=rel))
+    datasets = (_neighbours(view, problems, "dataset", exclude, 5, min_co=2, prefer_named=True, related=rel)
+                or _neighbours(view, problems, "dataset", exclude, 5, prefer_named=True, related=rel))
     metrics = _neighbours(view, problems, "variable", exclude, 5, near=problems)
     theories = _neighbours(view, methods or cids, "theory", exclude, 3)
     background = []
@@ -84,7 +92,8 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
         risks.append(f"{int(feats['recent_competitors'])} recent papers combine the method with closely related problems (competition).")
     if feats.get("plausibility", 0) < 0.2:
         risks.append("Weak structural evidence that the components fit together; treat as exploratory.")
-    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and topic.kind == "method_problem":
+    pair_kinds = ("method_problem", "paradigm_transfer")
+    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and topic.kind in pair_kinds:
         risks.append(f"Novelty is judged on the {len(view.papers)} title/abstract records in this corpus only: run a "
                      "targeted search (arXiv, Semantic Scholar, the last two conference cycles) before committing.")
     if (topic.confidence or 0) < 0.4:

@@ -209,3 +209,50 @@ def test_rule_extractor_v13_types():
     assert ("method", "fine-tuning") in els
     texts = {t for _, t in els}
     assert not texts & {"GPU-Accelerated", "critical bottleneck", "fine-grained control", "ROS"}
+
+
+def test_rule_extractor_v14_vague_problems_and_named_entities():
+    ex = RuleExtractor()
+    p = PaperText(1, "SoftHand grasping with FEM-based design",
+                  "We propose a residual policy for the SoftHand and evaluate it on six real-world tasks. "
+                  "Object interaction remains a challenge, and generalization is difficult. We address "
+                  "collaboration with IoT devices using machine learning and the finite element method (FEM).")
+    els = {(e.type, e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    texts = {t.lower() for _, t in els}
+    assert ("object", "SoftHand") in els
+    assert not {t for ty, t in els if ty == "method"} & {"SoftHand", "FEM", "IoT", "machine learning"}
+    assert ("theory", "FEM") in els or ("theory", "finite element method") in els
+    assert not texts & {"six real-world tasks", "real-world tasks", "object interaction", "generalization",
+                        "collaboration", "iot"}
+    assert ("method", "residual policy") in els
+
+
+def test_type_conflicts_and_display_names(db):
+    from sqlalchemy import select as sel
+
+    from rae.db.models import Concept
+    from rae.extract.service import display_form, merge_type_conflicts, refresh_all_display_names
+    from rae.sources.base import RawPaper
+
+    assert display_form("Impedance Control Approaches") == "impedance control"
+    assert display_form("Unified World Action Model") == "unified world action model"
+    assert display_form("DexNet") == "DexNet" and display_form("MPC") == "MPC"
+    d = get_or_create_domain(db, "types")
+    upsert_paper(db, d, RawPaper("x", "t0", "Typing", "MPC."), IngestStats())
+    db.commit()
+    pid = db.scalars(select(Paper.id)).first()
+    meth = Concept(type="method", name="mpc", display_name="MPC", aliases=["MPC"])
+    prob = Concept(type="problem", name="mpc", display_name="MPC", aliases=["MPC"])
+    db.add_all([meth, prob])
+    db.flush()
+    for _ in range(4):
+        db.add(Element(paper_id=pid, concept_id=meth.id, type="method", text="MPC", evidence="MPC.", field="abstract",
+                       char_start=0, char_end=3, confidence=0.5, extractor="rule", extractor_version="x"))
+    db.add(Element(paper_id=pid, concept_id=prob.id, type="problem", text="MPC", evidence="MPC.", field="abstract",
+                   char_start=0, char_end=3, confidence=0.5, extractor="rule", extractor_version="x"))
+    db.commit()
+    assert merge_type_conflicts(db)["type_conflicts_merged"] == 1
+    types = {ty for (ty,) in db.execute(sel(Element.type).where(Element.text == "MPC"))}
+    assert types == {"method"}
+    refresh_all_display_names(db)
+    assert db.get(Concept, meth.id).display_name == "MPC"

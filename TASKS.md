@@ -66,6 +66,10 @@
 - ✅ 只由领域通用词 + 泛化词组成的概念（"manipulation policy""learning dexterous manipulation"）不参与配对
 - ✅ 基线排序随机打破平局（之前稳定排序会退回到生成顺序，使"仅新颖性"基线虚高）；`rae backtest` 输出完整指标；`rae calibrate --from-backtest`
 - ✅ 真实语料（灵巧手，两个截止点）：热度分层 AUC 0.57 / 0.57（> 0.5）；整体 AUC 0.63 / 0.65，与热度基线持平略低
+- ✅ 抽取器 v1.4：数量词（"six real-world tasks"）、空泛名词修饰（"object interaction"）和单独的泛词问题（generalization、collaboration）不再成为概念；SoftHand 等灵巧手型号是对象，FEM 是分析工具，IoT / machine learning / deep learning 不作为方法
+- ✅ 同一关键词只保留一种类型（多数票 ≥70% 或固定类型），显示名去掉标题大写和"approaches"等泛尾
+- ✅ 范式迁移与同组件的普通配对同分时，由范式迁移代表该组（之前总被判为普通配对的重复，进不了排行榜）
+- ✅ 研究计划：基线和数据集优先取同时与本方法共现的（直接竞争者），同一问题下不同方法的计划不再相同
 - 🟡 整体 AUC 稳定超过热度基线；更多截止点与领域的样本外验证
 
 ## M7 服务与部署

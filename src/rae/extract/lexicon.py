@@ -98,7 +98,11 @@ GENERIC = {
     "synthesis", "software", "hardware", "toolkit", "library", "package", "code", "gpu",
     "bottleneck", "bottlenecks", "recognition", "segmentation", "identification", "classification",
     "localization", "tracking", "modeling", "modelling",
+    # single words too broad to be a research problem on their own ("generalization", "collaboration")
+    "generalization", "generalisation", "collaboration", "transfer", "deployment", "evaluation",
 }
+# Nouns that add nothing as a modifier of a generic head ("object interaction", "everyday tasks").
+VAGUE_NOUN_MODIFIERS = {"object", "objects", "everyday", "daily", "downstream", "various"}
 
 # "<X> control" is a control *method* when X names a control law ("model predictive control", "impedance
 # control"); otherwise ("prosthetic hand control") it is a problem.
@@ -114,8 +118,28 @@ NAMED_TYPES: dict[str, str | None] = {
     **{m: "object" for m in "emg semg eeg ecog ecg eog fmg mmg imu imus".split()},
     **{m: None for m in "prisma covid covid-19 ieee acm usa cad ros ros2 gpu gpus cpu cuda matlab python".split()},
     **{m: "dataset" for m in "mujoco isaac pybullet sapien maniskill robosuite gazebo genesis drake".split()},
-    **{m: "object" for m in "leap allegro shadowhand fbg fbgs ur5 ur5e franka panda xarm kinova".split()},
+    **{m: "object" for m in """leap allegro shadowhand softhand softhands qbsofthand dexhand robotiq barrett schunk
+       fbg fbgs ur5 ur5e franka panda xarm kinova""".split()},
+    # finite-element analysis is an analysis tool (theory), not a learning method to pair with a task
+    **{m: "theory" for m in "fem fea".split()},
+    **{m: None for m in "iot".split()},
 }
+# Multi-word keys with a fixed type (None = not a concept).
+NAMED_PHRASES: dict[str, str | None] = {
+    "finite element method": "theory", "finite element analysis": "theory", "finite element": "theory",
+    "finite element model": "theory", "finite element simulation": "theory",
+    "internet of thing": None, "machine learning": None, "deep learning": None, "artificial intelligence": None,
+}
+
+
+def named_type(key: str) -> tuple[bool, str | None]:
+    """(True, type) when the key, or one of its words, has a fixed type."""
+    if key in NAMED_PHRASES:
+        return True, NAMED_PHRASES[key]
+    for w in key.split():
+        if w in NAMED_TYPES:
+            return True, NAMED_TYPES[w]
+    return False, None
 # "loss" is a method head only for training objectives ("contrastive loss"), not "limb loss".
 NON_ML_LOSS = {"limb", "upper-limb", "upper", "lower", "lower-limb", "hand", "finger", "arm", "weight", "hearing",
                "vision", "sensory", "function", "functional", "data", "packet", "energy", "power", "heat",
@@ -133,7 +157,8 @@ def is_generic(key_tokens: list[str]) -> bool:
     if not toks:
         return True
     *mods, head = toks
-    return (head in GENERIC or head in GENERIC_MODIFIERS) and all(m in GENERIC_MODIFIERS for m in mods)
+    return (head in GENERIC or head in GENERIC_MODIFIERS) and all(
+        m in GENERIC_MODIFIERS or m in VAGUE_NOUN_MODIFIERS or m.isdigit() for m in mods)
 
 
 # "environment" heads are settings, not datasets, unless they are clearly simulated/benchmark environments.

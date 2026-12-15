@@ -16,7 +16,8 @@ STOPWORDS = frozenset(
     work study show shows shown demonstrate demonstrates results result using use used based towards toward
     via et al i e g ie eg one two three first second third further however thus therefore here there
     across about up down out off only own same so too just over again once since until because during before
-    after above below through upon whether among against per etc""".split()
+    after above below through upon whether among against per etc four five six seven eight nine ten eleven
+    twelve dozen dozens hundred hundreds""".split()
 )
 
 _VERB_STEMS = """improve increase reduce decrease achieve outperform enable show demonstrate require learn train

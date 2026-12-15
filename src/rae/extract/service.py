@@ -33,14 +33,25 @@ class ConceptIndex:
         k = (type_, key)
         if k in self.ids:
             return self.ids[k]
-        disp = hint or surface.strip()
-        if disp.istitle():  # "Diffusion Policy" (from a title) -> "diffusion policy"; keeps "DexNet", "RL"
-            disp = disp.lower()
+        disp = display_form(hint or surface)
         c = Concept(type=type_, name=key, display_name=disp[:255], aliases=[surface])
         self.s.add(c)
         self.s.flush()
         self.ids[k] = c.id
         return c.id
+
+
+def display_form(text: str) -> str:
+    """How a concept is shown: title-cased words from a paper title are lowered ("Diffusion Policy" ->
+    "diffusion policy", "DexNet" and "RL" stay), and generic tails are dropped ("impedance control
+    approaches" -> "impedance control")."""
+    from rae.core.text import GENERIC_TAILS, singularize
+
+    words = (text or "").strip().split()
+    while len(words) > 1 and singularize(words[-1].lower().strip(".,;:")) in GENERIC_TAILS:
+        words.pop()
+    words = [w.lower() if w.istitle() else w for w in words]
+    return " ".join(words)
 
 
 def _pending_papers(s: Session, domain_id: int, extractor: Extractor, limit: int | None) -> list[Paper]:
@@ -98,6 +109,8 @@ def run_extraction(s: Session, domain_id: int, extractor: str | Extractor = "rul
     # corpus-level synonym merges; idempotent, so they also run when no paper was pending
     stats.update(merge_acronym_concepts(s))
     stats.update(merge_variant_concepts(s))
+    stats.update(merge_type_conflicts(s))
+    stats.update(refresh_all_display_names(s))
     return stats
 
 
@@ -201,6 +214,75 @@ _MERGEABLE_LEADING = {"robot", "robotic", "proposed", "existing", "standard", "c
 _ADJ_SUFFIXES = ("ic", "al", "ive", "ous", "ed", "ary", "ful", "less", "able", "ible", "ar")
 
 
+def merge_type_conflicts(s: Session, min_share: float = 0.7) -> dict[str, int]:
+    """One key, one type: when the same canonical key exists as several types (MPC as a method and, from a
+    few mistyped sentences, as a problem), elements of the minority types move to the dominant one if it holds
+    at least ``min_share`` of the key's elements, or to the fixed type of a named entity ("SoftHand" ->
+    object). The element's evidence is unchanged; its type follows the concept."""
+    from collections import defaultdict
+
+    from sqlalchemy import update
+
+    from rae.extract.lexicon import named_type
+
+    counts = s.execute(select(Element.concept_id, func.count()).where(Element.concept_id.is_not(None))
+                       .group_by(Element.concept_id)).all()
+    n_el = dict(counts)
+    by_name: dict[str, list[Concept]] = defaultdict(list)
+    for c in s.scalars(select(Concept).where(Concept.id.in_(list(n_el)))):
+        by_name[c.name].append(c)
+    moved = 0
+    for name, cs in by_name.items():
+        if len(cs) < 2:
+            continue
+        fixed, ftype = named_type(name)
+        total = sum(n_el[c.id] for c in cs)
+        if fixed and ftype is not None and any(c.type == ftype for c in cs):
+            dst = next(c for c in cs if c.type == ftype)
+        else:
+            dst = max(cs, key=lambda c: n_el[c.id])
+            if n_el[dst.id] / total < min_share:
+                continue
+        for c in cs:
+            if c.id == dst.id:
+                continue
+            n = s.execute(update(Element).where(Element.concept_id == c.id)
+                          .values(concept_id=dst.id, type=dst.type)).rowcount or 0
+            if n:
+                dst.aliases = sorted(set((dst.aliases or []) + (c.aliases or []) + [c.display_name]))
+                moved += 1
+    s.commit()
+    return {"type_conflicts_merged": moved}
+
+
+def refresh_all_display_names(s: Session) -> dict[str, int]:
+    """Recompute every live concept's display name from its elements (one grouped query)."""
+    from collections import Counter, defaultdict
+
+    texts: dict[int, Counter] = defaultdict(Counter)
+    for cid, text, n in s.execute(select(Element.concept_id, Element.text, func.count())
+                                  .where(Element.concept_id.is_not(None))
+                                  .group_by(Element.concept_id, Element.text)):
+        texts[cid][text] = n
+    changed = 0
+    for c in s.scalars(select(Concept).where(Concept.id.in_(list(texts)))):
+        best = _best_display(texts[c.id])
+        if best and c.display_name != best:
+            c.display_name = best[:255]
+            changed += 1
+    s.commit()
+    return {"display_names_changed": changed}
+
+
+def _best_display(texts) -> str | None:
+    """Most frequent surface form, preferring non-shouted text; title case and generic tails removed. An
+    acronym is kept as written ("MPC")."""
+    if not texts:
+        return None
+    best = max(texts.items(), key=lambda kv: (not (kv[0].isupper() and len(kv[0]) > 5), kv[1], -len(kv[0])))[0]
+    return display_form(best)
+
+
 def _refresh_display_names(s: Session, concept_ids: set[int]) -> None:
     """After a merge, show the most frequent surface form (preferring non-shouted text), not whichever
     phrase happened to create the concept ("KINEMATIC" for kinematic model)."""
@@ -208,9 +290,9 @@ def _refresh_display_names(s: Session, concept_ids: set[int]) -> None:
 
     for cid in concept_ids:
         texts = Counter(t for (t,) in s.execute(select(Element.text).where(Element.concept_id == cid)))
-        if not texts:
+        best = _best_display(texts)
+        if best is None:
             continue
-        best = max(texts.items(), key=lambda kv: (not (kv[0].isupper() and len(kv[0]) > 5), kv[1], -len(kv[0])))[0]
         c = s.get(Concept, cid)
         if c is not None and c.display_name != best:
             c.display_name = best[:255]

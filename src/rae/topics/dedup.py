@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 
 from rae.db.models import Topic
 
+KIND_PRIORITY = {"contradiction": 0, "missing_mechanism": 0, "transfer": 1, "paradigm_transfer": 1,
+                 "method_combination": 2, "method_problem_object": 3, "method_problem": 4}
+
 
 def pareto_ranks(F: np.ndarray) -> np.ndarray:
     """Non-dominated sorting (maximisation). Returns 1-based front index per row."""
@@ -52,10 +55,14 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
                    pareto_n: int = 2000, max_per_component: int = 3) -> dict:
     s.execute(update(Topic).where(Topic.snapshot_id == snapshot_id).values(duplicate_of=None, rank=None, pareto_rank=None))
     rows = s.execute(
-        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score)
+        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind)
         .where(Topic.snapshot_id == snapshot_id, Topic.tier >= 2)
         .order_by(Topic.total_score.desc()).limit(top_n)
     ).all()
+    # On equal scores the richer framing represents a group with the same components: a paradigm transfer
+    # says the same (method, problem) pair plus which paradigm it carries over, so it is kept and the plain
+    # pair is marked as its duplicate.
+    rows = sorted(rows, key=lambda r: (-round(r.total_score or 0.0, 9), KIND_PRIORITY.get(r.kind, 9)))
     if not rows:
         return {"duplicates": 0, "ranked": 0}
     texts = [" ".join(c["name"] for c in r.components) + " | " + r.title for r in rows]

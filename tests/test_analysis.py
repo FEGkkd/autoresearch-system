@@ -196,3 +196,15 @@ def test_diversify_limits_repeats_of_one_component():
     rows = [row(i, 100 + i, 1) for i in range(5)] + [row(9, 200, 2)]
     out = [r.id for r in diversify(rows, 3)]
     assert out == [0, 1, 2, 9, 3, 4]
+
+
+def test_paradigm_transfer_represents_its_pair(db, demo_domain):
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=10)
+    topics = {t.id: t for t in db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.tier >= 2))}
+    transfers = [t for t in topics.values() if t.kind == "paradigm_transfer"]
+    assert transfers
+    for t in transfers:
+        if t.duplicate_of is not None:  # never hidden behind the plain pair with the same components
+            assert topics[t.duplicate_of].kind != "method_problem" or (
+                topics[t.duplicate_of].total_score > t.total_score)
+    assert any(t.rank is not None for t in transfers)
