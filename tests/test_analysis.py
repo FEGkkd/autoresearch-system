@@ -208,3 +208,21 @@ def test_paradigm_transfer_represents_its_pair(db, demo_domain):
             assert topics[t.duplicate_of].kind != "method_problem" or (
                 topics[t.duplicate_of].total_score > t.total_score)
     assert any(t.rank is not None for t in transfers)
+
+
+def test_diversify_same_pair_and_promote_kinds():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import diversify, promote_kinds
+
+    def row(i, m, p, o=None, kind="method_problem"):
+        comps = [{"concept_id": m, "type": "method"}, {"concept_id": p, "type": "problem"}]
+        if o:
+            comps.append({"concept_id": o, "type": "object"})
+        return SimpleNamespace(id=i, kind=kind, components=comps)
+
+    rows = [row(1, 10, 20, 30, "method_problem_object"), row(2, 10, 20, 31, "method_problem_object"), row(3, 11, 21)]
+    assert [r.id for r in diversify(rows, 3)] == [1, 3, 2]
+    rows = [row(i, 100 + i, 200 + i) for i in range(8)] + [row(50, 300, 400, kind="paradigm_transfer")]
+    out = [r.id for r in promote_kinds(rows, {"paradigm_transfer": 3})]
+    assert out[2] == 50 and sorted(out) == sorted(r.id for r in rows)

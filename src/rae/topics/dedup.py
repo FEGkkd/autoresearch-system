@@ -14,6 +14,9 @@ KIND_PRIORITY = {"contradiction": 0, "missing_mechanism": 0, "transfer": 1, "par
                  "method_combination": 2, "method_problem_object": 3, "method_problem": 4}
 
 
+DEFAULT_PROMOTE = {"paradigm_transfer": 5}
+
+
 def pareto_ranks(F: np.ndarray) -> np.ndarray:
     """Non-dominated sorting (maximisation). Returns 1-based front index per row."""
     n = F.shape[0]
@@ -34,25 +37,58 @@ def pareto_ranks(F: np.ndarray) -> np.ndarray:
 
 def diversify(rows: list, max_per_component: int) -> list:
     """Greedy re-ordering: a topic whose method or problem already appears ``max_per_component`` times
-    higher up is moved behind the others (kept, not dropped), so the head of the list is not ten variants
-    of one idea. Order among the moved topics is preserved."""
+    higher up, or whose (method, problem) pair already appears at all (the same pair on another object), is
+    moved behind the others (kept, not dropped), so the head of the list is not ten variants of one idea.
+    Order among the moved topics is preserved."""
     if max_per_component <= 0:
         return rows
     seen: dict[int, int] = {}
+    pairs: set[frozenset] = set()
     head, tail = [], []
     for r in rows:
         cids = [c["concept_id"] for c in r.components if c.get("type") in ("method", "problem")]
-        if any(seen.get(c, 0) >= max_per_component for c in cids):
+        pair = frozenset(cids)
+        if any(seen.get(c, 0) >= max_per_component for c in cids) or (len(cids) >= 2 and pair in pairs):
             tail.append(r)
             continue
         for c in cids:
             seen[c] = seen.get(c, 0) + 1
+        pairs.add(pair)
         head.append(r)
     return head + tail
 
 
+def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> list:
+    """Give kinds that backtests show to be realised far more often a regular place near the top: with
+    ``{"paradigm_transfer": 5}`` every 5th slot of the first ``head_len`` goes to the best remaining topic of
+    that kind (in rank order). On the dexterous-hand backtests paradigm transfers were realised 2-4x as often
+    as plain method/problem pairs (25% vs 8%, 16% vs 4%) but their scores are on the pair scale."""
+    if not every:
+        return rows
+    queues = {k: [r for r in rows if getattr(r, "kind", None) == k] for k in every}
+    taken: set[int] = set()
+    out: list = []
+    rest = iter(rows)
+    while len(out) < min(head_len, len(rows)):
+        slot = len(out) + 1
+        kind = next((k for k, n in every.items() if n > 0 and slot % n == 0 and queues[k]), None)
+        if kind is not None:
+            r = queues[kind].pop(0)
+        else:
+            r = next((x for x in rest if x.id not in taken), None)
+            if r is None:
+                break
+        if r.id in taken:
+            continue
+        taken.add(r.id)
+        out.append(r)
+    out += [r for r in rows if r.id not in taken]
+    return out
+
+
 def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: float = 0.85,
-                   pareto_n: int = 2000, max_per_component: int = 3) -> dict:
+                   pareto_n: int = 2000, max_per_component: int = 3,
+                   promote: dict[str, int] | None = None) -> dict:
     s.execute(update(Topic).where(Topic.snapshot_id == snapshot_id).values(duplicate_of=None, rank=None, pareto_rank=None))
     rows = s.execute(
         select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind)
@@ -86,6 +122,7 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
     from rae.scoring.features import DIMENSIONS
 
     kept_rows = diversify([rows[i] for i in kept], max_per_component)
+    kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote)
     for r, row in enumerate(kept_rows, start=1):
         s.execute(update(Topic).where(Topic.id == row.id).values(rank=r))
     P = kept_rows[:pareto_n]

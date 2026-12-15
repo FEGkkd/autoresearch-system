@@ -2,6 +2,7 @@ import json
 
 from sqlalchemy import select
 
+from rae.core.text import canonical_key
 from rae.db.models import Element, Paper, PaperExtraction
 from rae.extract.llm_extractor import LLMExtractor
 from rae.extract.rule_extractor import RuleExtractor, find_acronyms
@@ -256,3 +257,13 @@ def test_type_conflicts_and_display_names(db):
     assert types == {"method"}
     refresh_all_display_names(db)
     assert db.get(Concept, meth.id).display_name == "MPC"
+
+
+def test_rule_extractor_v15_adjective_with_generic_tail():
+    ex = RuleExtractor()
+    p = PaperText(1, "Hierarchical approach to contact-rich tasks",
+                  "We propose a hybrid approach and a learning-based method for dexterous tasks such as "
+                  "peg insertion tasks. Our diffusion policy method is evaluated on assembly tasks.")
+    keys = {canonical_key(e.text) for e in ex.extract(p) if e.type != "conclusion"}
+    assert not keys & {"hierarchical", "contact rich", "hybrid", "learning based", "dexterous"}
+    assert {"peg insertion", "assembly", "diffusion policy"} <= keys

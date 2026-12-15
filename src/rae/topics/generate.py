@@ -34,6 +34,7 @@ class GenerationConfig:
     max_candidates: int = 200_000
     triple_beam: int = 2000  # how many top pairs to extend with objects
     objects_per_pair: int = 5
+    max_object_share: float = 0.04  # objects in more than 4% of papers ("dexterous hands") add nothing
     methods_per_problem: int = 12  # for method-combination candidates
     per_paradigm: int = 25
     # A problem that is mentioned by more than this share of the corpus AND by far more papers than the
@@ -130,16 +131,34 @@ def _pairs(ctx: FeatureContext, cfg: GenerationConfig) -> Iterator[Candidate]:
         )
 
 
+OBJECT_FILLER = frozenset("""hand robot arm sensor gripper manipulator device system object platform actuator motor
+finger glove skin soft human user""".split())
+
+
+def _specific_objects(ctx: FeatureContext, cfg: GenerationConfig) -> np.ndarray:
+    """Objects that narrow a topic: not in more than ``max_object_share`` of papers and not only field words
+    plus a generic object noun ("dexterous hands", "sensor", "arm" say nothing in a dexterous-hand corpus)."""
+    v = ctx.view
+    n = max(1, len(v.papers))
+    share_ok = n < 1000  # shares are noisy on small corpora
+    fw = _field_words(ctx, cfg) | OBJECT_FILLER
+    return np.array([(share_ok or v.support[o] / n <= cfg.max_object_share) and _is_specific(v.concepts[o][1], fw)
+                     for o in ctx.O], dtype=bool)
+
+
 def _triples(ctx: FeatureContext, cfg: GenerationConfig, top_pairs: list[Candidate]) -> Iterator[Candidate]:
     v = ctx.view
     if not ctx.O:
         return
     C_PO = v.incidence(ctx.P, ctx.O)
+    ok = _specific_objects(ctx, cfg)
+    sup_o = np.sqrt(np.maximum(1.0, np.array([v.support[o] for o in ctx.O], dtype=float)))
     for cand in top_pairs[: cfg.triple_beam]:
         m, p = cand.comps
         row = C_PO[ctx.pi[p]]
-        for k in np.argsort(-row)[: cfg.objects_per_pair]:
-            if row[k] < 2:
+        spec = np.where(ok & (row >= 2), row / sup_o, 0.0)  # objects typical *of this problem*, not of the field
+        for k in np.argsort(-spec)[: cfg.objects_per_pair]:
+            if spec[k] <= 0:
                 break
             o = ctx.O[k]
             if v.cooc(m, p, o) or set.intersection(*v.mention_papers([m, p, o]).values()):

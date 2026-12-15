@@ -48,8 +48,8 @@ def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int]
         r = n / np.sqrt(max(1, view.support[c])) if specific else float(n)
         if stems and {w[:5] for w in view.concepts[c][1].split()} & stems:
             r *= 3.0
-        if rel_papers:
-            r *= 1.0 + len(view.concept_papers.get(c, set()) & rel_papers & papers)
+        if rel_papers:  # papers discussing c together with the proposed method (anywhere, not on this problem)
+            r *= 1.0 + len(view.concept_papers.get(c, set()) & rel_papers)
         disp = view.name(c)
         if prefer_named and (any(ch.isupper() for ch in disp[1:]) or any(ch.isdigit() for ch in disp)):
             r *= 2.0  # "YCB", "DexGraspNet", "Isaac Gym" over "demonstrations"
@@ -92,8 +92,7 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
         risks.append(f"{int(feats['recent_competitors'])} recent papers combine the method with closely related problems (competition).")
     if feats.get("plausibility", 0) < 0.2:
         risks.append("Weak structural evidence that the components fit together; treat as exploratory.")
-    pair_kinds = ("method_problem", "paradigm_transfer")
-    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and topic.kind in pair_kinds:
+    if feats.get("cooc_text", 0) == 0 and feats.get("near_cooc", 0) == 0 and methods:
         risks.append(f"Novelty is judged on the {len(view.papers)} title/abstract records in this corpus only: run a "
                      "targeted search (arXiv, Semantic Scholar, the last two conference cycles) before committing.")
     if (topic.confidence or 0) < 0.4:

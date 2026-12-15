@@ -149,6 +149,23 @@ BLOCKED_KEYS = {"healthy control", "healthy subject", "limb loss", "upper limb l
                 "state of art", "art", "proof of concept"}
 
 
+_ADJ_SUFFIXES = ("ous", "al", "ic", "ive", "ary", "ful", "less", "able", "ible", "ar", "ed", "ent", "ant")
+_ADJ_WORDS = {"hybrid", "rich", "based", "aware", "free", "robust", "modular", "dexterous", "agile", "safe",
+              "smart", "soft", "rigid", "fast", "precise", "general", "unified", "end", "multi", "self"}
+_NOUN_EXCEPTIONS = {"signal", "material", "interval", "removal", "retrieval", "arrival", "terminal", "tutorial",
+                    "proposal", "manipulator", "actuator", "simulator", "controller", "agent", "gradient",
+                    "embedding", "component", "environment", "assessment", "movement", "alignment", "bed",
+                    "speed", "feed", "seed", "need", "joint", "point", "tangent", "constant", "variant"}
+
+
+def adjective_like(tok: str) -> bool:
+    """A word that reads as an adjective ("dexterous", "hierarchical", "contact-rich" -> rich)."""
+    t = tok.lower()
+    if t in _NOUN_EXCEPTIONS:
+        return False
+    return t in _ADJ_WORDS or (len(t) > 4 and t.endswith(_ADJ_SUFFIXES))
+
+
 def is_generic(key_tokens: list[str]) -> bool:
     """True if a phrase is only generic modifiers + a generic head (e.g. "prior approaches")."""
     from rae.core.text import STOPWORDS

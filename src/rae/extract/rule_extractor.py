@@ -16,6 +16,7 @@ from rae.extract.lexicon import (
     NAMED_TYPES,
     NON_ML_LOSS,
     SIM_MARKERS,
+    adjective_like,
     is_generic,
     named_type,
 )
@@ -90,9 +91,21 @@ def head_type(phrase: str, sentence_types: set[str]) -> str | None:
     return matches[0]
 
 
+def _tail_only_adjective(phrase: str, key: str) -> bool:
+    """True when the phrase is <adjectives> + a generic tail word: the key that is left after the tail is
+    stripped names no thing ("contact-rich tasks" -> "contact rich")."""
+    from rae.core.text import GENERIC_TAILS, singularize
+
+    words = re.findall(r"[a-z0-9]+", phrase.lower())
+    if not words or singularize(words[-1]) not in GENERIC_TAILS:
+        return False
+    toks = key.split()
+    return bool(toks) and adjective_like(toks[-1])
+
+
 class RuleExtractor:
     name = "rule"
-    version = "1.4"
+    version = "1.5"
 
     def __init__(self, max_fulltext_chars: int = 20000) -> None:
         self.max_fulltext_chars = max_fulltext_chars
@@ -139,6 +152,8 @@ class RuleExtractor:
                     key = canonical_key(ph)
                     if not key or key in GENERIC or key in BLOCKED_KEYS or len(key) < 3 or is_generic(key.split()):
                         continue
+                    if _tail_only_adjective(ph, key):
+                        continue  # "dexterous tasks" -> "dexterous", "hierarchical approach" -> "hierarchical"
                     t = head_type(ph, stypes)
                     fixed, nt = named_type(key)
                     if fixed and (t == "method" or nt is None or key in NAMED_TYPES):
