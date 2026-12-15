@@ -99,6 +99,34 @@ def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> lis
     return out
 
 
+def _prefer_reviewed(rows: list, kept: list[int], dup_of: dict[int, int]) -> tuple[list[int], dict[int, int]]:
+    """A duplicate group is represented by a member a reviewer has judged, if the score-first keeper has no
+    review: otherwise a review given on one framing (a plain pair) is lost when a new, unreviewed framing of the
+    same components (a paradigm transfer) appears after a rebuild."""
+    pos = {r.id: i for i, r in enumerate(rows)}
+    groups: dict[int, list[int]] = {}
+    for tid, d in dup_of.items():
+        groups.setdefault(d, []).append(tid)
+    swap: dict[int, int] = {}
+    for keeper_id, members in groups.items():
+        if rows[pos[keeper_id]].llm_review:
+            continue
+        reviewed = [m for m in members if rows[pos[m]].llm_review]
+        if reviewed:
+            swap[keeper_id] = min(reviewed, key=lambda m: pos[m])
+    if not swap:
+        return kept, dup_of
+    new_dup: dict[int, int] = {}
+    for tid, d in dup_of.items():
+        new_keeper = swap.get(d, d)
+        if tid != new_keeper:
+            new_dup[tid] = new_keeper
+    for old_keeper, new_keeper in swap.items():
+        new_dup[old_keeper] = new_keeper
+    kept = sorted({swap.get(rows[i].id, rows[i].id) for i in kept}, key=lambda t: pos[t])
+    return [pos[t] for t in kept], new_dup
+
+
 def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: float = 0.85,
                    pareto_n: int = 2000, max_per_component: int = 3,
                    promote: dict[str, int] | None = None) -> dict:
@@ -131,6 +159,7 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
         else:
             kept.append(i)
             by_components[comp_key] = i
+    kept, dup_of = _prefer_reviewed(rows, kept, dup_of)
     for tid, d in dup_of.items():
         s.execute(update(Topic).where(Topic.id == tid).values(duplicate_of=d))
     from rae.scoring.features import DIMENSIONS

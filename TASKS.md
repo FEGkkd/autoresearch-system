@@ -82,6 +82,7 @@
 - ✅ 多样化按轮次进行：被上限挤下去的高分选题在下一轮重新分散排列，不再在榜尾扎堆成一块
 - ✅ 范式迁移提升位置时不再重复前面已列出的方法×问题对
 - ✅ 计划基线：没有论文把两种方法放在一起时，用"解决相同问题集合"的方法（Jaccard）作为最接近的替代方案
+- ✅ 抽取器 v1.7：属性词表收窄，恢复 v1.6 误删的真实问题和名称（"pattern recognition""zero-shot generalization""data synthesis""three-dimensional reconstruction""RAPID hand"）；"data scarcity""high-dimensional control"等改为单列屏蔽
 - ✅ 复核为"有希望"的选题优先占用其方法×问题位置（之前可能被同一对上的待定范式迁移挤到 500 名以后）
 - ✅ 计划：主指标必须可测量（"contact""dexterity""diversity"等性质词不算），有成功率时优先成功率；数据集必须带名字（"demonstrations""spiral trajectories"不算）；纯泛词基线不再列出，找不到时如实说明
 - 🟡 整体 AUC 稳定超过热度基线；更多截止点与领域的样本外验证

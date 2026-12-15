@@ -105,7 +105,7 @@ def _tail_only_adjective(phrase: str, key: str) -> bool:
 
 class RuleExtractor:
     name = "rule"
-    version = "1.6"
+    version = "1.7"
 
     def __init__(self, max_fulltext_chars: int = 20000) -> None:
         self.max_fulltext_chars = max_fulltext_chars

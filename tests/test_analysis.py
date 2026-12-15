@@ -296,14 +296,21 @@ def test_diversify_rounds_and_promotion_never_repeats_a_pair():
 
 def test_property_words_make_symptoms_not_problems():
     from rae.core.text import canonical_key
-    from rae.extract.lexicon import is_generic
+    from rae.extract.lexicon import BLOCKED_KEYS, is_generic
+
+    def dropped(p):
+        k = canonical_key(p)
+        return k in BLOCKED_KEYS or is_generic(k.split())
 
     for p in ("limited generalization", "inefficient exploration", "covariate shift", "data scarcity",
-              "direct control", "high-dimensional control", "balancing", "everyday", "zero-shot generalization"):
-        assert is_generic(canonical_key(p).split()), p
+              "direct control", "high-dimensional control", "balancing", "everyday", "precise grasping"):
+        assert dropped(p), p
+    # real problems and names that an earlier, broader word list removed
     for p in ("stable grasping", "in-hand manipulation", "sim-to-real gap", "dexterous grasp synthesis",
-              "human demonstrations", "data augmentation", "precision manipulation"):
-        assert not is_generic(canonical_key(p).split()), p
+              "human demonstrations", "data augmentation", "precision manipulation", "pattern recognition",
+              "zero-shot generalization", "data synthesis", "three-dimensional reconstruction",
+              "rapid adaptation"):
+        assert not dropped(p), p
 
 
 def test_plan_closest_alternative_falls_back_to_substitutes(db, demo_domain):
@@ -363,3 +370,15 @@ def test_plan_metrics_and_datasets_are_measurable_and_named(db, demo_domain):
         plan = deterministic_plan(db, t, view)
         assert all(_metric_ok(view, m["concept_id"]) for m in plan["metrics"])
         assert all(_dataset_ok(view, d["concept_id"]) for d in plan["datasets"])
+
+
+def test_dedup_keeps_the_reviewed_member_of_a_group():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import _prefer_reviewed
+
+    rows = [SimpleNamespace(id=1, llm_review=None), SimpleNamespace(id=2, llm_review={"verdict": "promising"}),
+            SimpleNamespace(id=3, llm_review=None), SimpleNamespace(id=4, llm_review=None)]
+    kept, dup = _prefer_reviewed(rows, [0, 3], {2: 1, 3: 1})
+    assert [rows[i].id for i in kept] == [2, 4]
+    assert dup == {1: 2, 3: 2}
