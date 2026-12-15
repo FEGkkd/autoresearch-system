@@ -265,3 +265,70 @@ def test_plan_metric_filter_and_informative_baselines(db, demo_domain):
     assert m0 == "task success rate" or any(_metric_ok(view, x["concept_id"]) for x in plan["metrics"]
                                             if x["name"] == m0)
     assert all("role" in b for b in plan["baselines"])
+
+
+def test_diversify_rounds_and_promotion_never_repeats_a_pair():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import diversify, promote_kinds
+
+    def row(i, m, p, o=None, kind="method_problem"):
+        comps = [{"concept_id": m, "type": "method"}, {"concept_id": p, "type": "problem"}]
+        if o:
+            comps.append({"concept_id": o, "type": "object"})
+        return SimpleNamespace(id=i, kind=kind, components=comps)
+
+    # five topics on one problem, cap 2: round 1 takes two, round 2 two more, round 3 the last; within a
+    # round the order is by score, and round-2 topics do not come back as one block
+    rows = [row(i, 10 + i, 99) for i in range(5)] + [row(9, 50, 60)]
+    assert [r.id for r in diversify(rows, 2)] == [0, 1, 9, 2, 3, 4]
+    # a paradigm transfer carrying the pair already listed at #1 is not promoted into the head
+    rows = [row(1, 10, 20, 30, "method_problem_object")] + [row(i, 100 + i, 200 + i) for i in range(2, 8)] \
+        + [row(50, 10, 20, kind="paradigm_transfer"), row(51, 300, 400, kind="paradigm_transfer")]
+    out = [r.id for r in promote_kinds(rows, {"paradigm_transfer": 3})]
+    assert out[2] == 51 and out.index(50) > out.index(1) and sorted(out) == sorted(r.id for r in rows)
+    # and a plain topic whose pair a promoted transfer already carries moves behind the head
+    rows = [row(i, 100 + i, 200 + i) for i in range(4)] + [row(60, 10, 20, 30, "method_problem_object")] \
+        + [row(70, 10, 20, kind="paradigm_transfer")]
+    out = [r.id for r in promote_kinds(rows, {"paradigm_transfer": 2}, head_len=5)]
+    assert out[1] == 70 and out[-1] == 60
+
+
+def test_property_words_make_symptoms_not_problems():
+    from rae.core.text import canonical_key
+    from rae.extract.lexicon import is_generic
+
+    for p in ("limited generalization", "inefficient exploration", "covariate shift", "data scarcity",
+              "direct control", "high-dimensional control", "balancing", "everyday", "zero-shot generalization"):
+        assert is_generic(canonical_key(p).split()), p
+    for p in ("stable grasping", "in-hand manipulation", "sim-to-real gap", "dexterous grasp synthesis",
+              "human demonstrations", "data augmentation", "precision manipulation"):
+        assert not is_generic(canonical_key(p).split()), p
+
+
+def test_plan_closest_alternative_falls_back_to_substitutes(db, demo_domain):
+    from rae.core.corpus import CorpusView
+    from rae.planning.plan import deterministic_plan
+
+    snap = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    view = CorpusView.load(db, demo_domain.id)
+    # the demo corpus names one method per paper, so alternatives must come from shared problems
+    t = db.scalars(select(Topic).where(Topic.snapshot_id == snap.id, Topic.rank == 1)).one()
+    plan = deterministic_plan(db, t, view)
+    roles = [b["role"] for b in plan["baselines"]]
+    assert roles[0] == "closest alternative to the proposed method"
+    assert plan["minimal_validation_experiment"]["baselines"][0] == plan["baselines"][0]["name"]
+
+
+def test_review_carries_over_to_a_rebuilt_snapshot(db, demo_domain):
+    from rae.scoring.llm_review import import_reviews
+
+    old = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    t_old = db.scalars(select(Topic).where(Topic.snapshot_id == old.id, Topic.rank == 1)).one()
+    new = build_snapshot(db, demo_domain.id, paradigm_target=8)
+    res = import_reviews(db, [{"topic_id": t_old.id, "verdict": "weak", "coherent": True}], "test",
+                         snapshot_id=new.id)
+    assert res["carried_over"] == 1 and not res["not_carried"]
+    t_new = db.scalars(select(Topic).where(Topic.snapshot_id == new.id, Topic.title == t_old.title,
+                                           Topic.kind == t_old.kind)).first()
+    assert t_new.llm_review["verdict"] == "weak"

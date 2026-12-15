@@ -87,6 +87,30 @@ def _prefer(items: list[tuple[int, int]], ok) -> list[tuple[int, int]]:
     return good or items
 
 
+def _problem_profile(view: CorpusView, cids: list[int]) -> set[int]:
+    out: set[int] = set()
+    for c in cids:
+        for pid in view.concept_papers.get(c, set()):
+            out |= {x for x in view.paper_concepts.get(pid, ()) if view.type_of(x) == "problem"}
+    return out
+
+
+def _substitutes(view: CorpusView, methods: list[int], candidates: list[tuple[int, int]], ok) -> list[tuple[int, int]]:
+    """Methods used on the target problem whose other problems overlap most with the proposed method's
+    (Jaccard over the problems each is applied to): its substitutes, when no paper names the two together."""
+    mine = _problem_profile(view, methods)
+    scored = []
+    for c, n in candidates:
+        if not ok(c):
+            continue
+        theirs = _problem_profile(view, [c])
+        j = len(mine & theirs) / max(1, len(mine | theirs))
+        if j > 0:
+            scored.append((j, c, n))
+    scored.sort(key=lambda x: -x[0])
+    return [(c, n) for _, c, n in scored[:2]]
+
+
 def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, Any]:
     comps = topic.components
     cids = [c["concept_id"] for c in comps]
@@ -105,6 +129,8 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     prob_papers = set().union(*(view.concept_papers.get(p, set()) for p in problems)) if problems else set()
     alternatives = [(c, n) for c, n in _neighbours(view, methods, "method", exclude, 30, specific=True)
                     if inf(c) and view.concept_papers.get(c, set()) & prob_papers] if methods else []
+    if methods and not alternatives:  # never named together: fall back to methods that solve the same problems
+        alternatives = _substitutes(view, methods, on_problem, inf)
     baselines = alternatives[:2] + [x for x in _prefer(on_problem, inf) if x[0] not in {a for a, _ in alternatives[:2]}]
     baselines = baselines[:5]
     datasets = _prefer(_neighbours(view, problems, "dataset", exclude, 15, min_co=2, prefer_named=True, related=rel)

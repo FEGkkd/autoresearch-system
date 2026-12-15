@@ -100,9 +100,17 @@ GENERIC = {
     "localization", "tracking", "modeling", "modelling",
     # single words too broad to be a research problem on their own ("generalization", "collaboration")
     "generalization", "generalisation", "collaboration", "transfer", "deployment", "evaluation",
+    # sentence fragments seen as problems ("balancing the trade-off", "everyday tasks")
+    "balancing", "everyday", "daily",
 }
 # Nouns that add nothing as a modifier of a generic head ("object interaction", "everyday tasks").
 VAGUE_NOUN_MODIFIERS = {"object", "objects", "everyday", "daily", "downstream", "various"}
+# Evaluative or property words that turn a generic head into a symptom, not a research problem
+# ("limited generalization", "inefficient exploration", "covariate shift", "data scarcity", "direct control",
+# "high-dimensional control", "precise grasping"). Found by reviewing the top-200 dexterous-hand topics.
+PROPERTY_MODIFIERS = {"limited", "limiting", "limit", "poor", "insufficient", "inefficient", "inadequate", "lack",
+                      "lacking", "reduced", "direct", "dimensional", "rapid", "zero", "shot", "covariate",
+                      "precise", "pattern", "data"}
 
 # "<X> control" is a control *method* when X names a control law ("model predictive control", "impedance
 # control"); otherwise ("prosthetic hand control") it is a problem.
@@ -175,7 +183,7 @@ def is_generic(key_tokens: list[str]) -> bool:
         return True
     *mods, head = toks
     return (head in GENERIC or head in GENERIC_MODIFIERS) and all(
-        m in GENERIC_MODIFIERS or m in VAGUE_NOUN_MODIFIERS or m.isdigit() for m in mods)
+        m in GENERIC_MODIFIERS or m in VAGUE_NOUN_MODIFIERS or m in PROPERTY_MODIFIERS or m.isdigit() for m in mods)
 
 
 # "environment" heads are settings, not datasets, unless they are clearly simulated/benchmark environments.

@@ -207,6 +207,8 @@ def review_export(snapshot_id: int, out: Path = typer.Option(..., "--out"), top_
 
 @app.command("review-import")
 def review_import(path: Path, reviewer: str = typer.Option(..., help="who reviewed, e.g. 'claude (chat review)'"),
+                  snapshot: int | None = typer.Option(None, help="carry verdicts over to this (newer) snapshot by "
+                                                                 "matching kind and component names"),
                   rerank: bool = True) -> None:
     """Import verdicts (JSON lines: topic_id, verdict promising|uncertain|weak, coherent, issues, note) and
     re-rank: topics judged weak or incoherent move behind the others (nothing is deleted)."""
@@ -216,11 +218,14 @@ def review_import(path: Path, reviewer: str = typer.Option(..., help="who review
 
     recs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     with session_scope() as s:
-        res = import_reviews(s, recs, reviewer)
+        res = import_reviews(s, recs, reviewer, snapshot_id=snapshot)
         if rerank and recs:
-            t = s.get(Topic, int(recs[0]["topic_id"]))
-            if t is not None:
-                res["rerank"] = dedup_and_rank(s, t.snapshot_id)
+            sid = snapshot
+            if sid is None:
+                t = s.get(Topic, int(recs[0]["topic_id"]))
+                sid = t.snapshot_id if t is not None else None
+            if sid is not None:
+                res["rerank"] = dedup_and_rank(s, sid)
                 s.commit()
         _print(res)
 

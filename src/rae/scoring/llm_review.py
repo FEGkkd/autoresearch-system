@@ -119,14 +119,32 @@ def export_for_review(s: Session, snapshot_id: int, top_k: int = 200, per_comp: 
     return out
 
 
-def import_reviews(s: Session, records: list[dict], reviewer: str) -> dict:
-    """Store reviewer verdicts: {topic_id, verdict, coherent, issues?, note?}. Unknown ids are reported."""
-    n, missing, bad = 0, [], []
+def _topic_key(t: Topic) -> tuple:
+    return (t.kind, tuple(sorted((c["type"], c["name"].lower()) for c in t.components)))
+
+
+def import_reviews(s: Session, records: list[dict], reviewer: str, snapshot_id: int | None = None) -> dict:
+    """Store reviewer verdicts: {topic_id, verdict, coherent, issues?, note?}. Unknown ids are reported.
+
+    With ``snapshot_id``, verdicts given for topics of an earlier snapshot are carried over to the topic of
+    that snapshot with the same kind and component names (so a review survives re-extraction and rebuilds);
+    reviewed topics with no counterpart there are reported as ``not_carried``."""
+    index: dict[tuple, Topic] = {}
+    if snapshot_id is not None:
+        for t in s.scalars(select(Topic).where(Topic.snapshot_id == snapshot_id)):
+            index.setdefault(_topic_key(t), t)
+    n, missing, bad, not_carried, carried = 0, [], [], [], 0
     for r in records:
         t = s.get(Topic, int(r["topic_id"]))
         if t is None:
             missing.append(r["topic_id"])
             continue
+        if snapshot_id is not None and t.snapshot_id != snapshot_id:
+            t = index.get(_topic_key(t))
+            if t is None:
+                not_carried.append(r["topic_id"])
+                continue
+            carried += 1
         if r.get("verdict") not in REVIEW_VERDICTS:
             bad.append(r["topic_id"])
             continue
@@ -136,7 +154,10 @@ def import_reviews(s: Session, records: list[dict], reviewer: str) -> dict:
         t.tier = max(t.tier, 3)
         n += 1
     s.commit()
-    return {"imported": n, "missing_topic_ids": missing, "invalid_verdicts": bad}
+    out = {"imported": n, "missing_topic_ids": missing, "invalid_verdicts": bad}
+    if snapshot_id is not None:
+        out.update(carried_over=carried, not_carried=not_carried)
+    return out
 
 
 def is_rejected(review: dict | None) -> bool:

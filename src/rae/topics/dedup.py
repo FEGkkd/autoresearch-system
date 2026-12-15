@@ -35,27 +35,35 @@ def pareto_ranks(F: np.ndarray) -> np.ndarray:
     return ranks
 
 
+def _pair(r) -> frozenset:
+    return frozenset(c["concept_id"] for c in r.components if c.get("type") in ("method", "problem"))
+
+
 def diversify(rows: list, max_per_component: int) -> list:
-    """Greedy re-ordering: a topic whose method or problem already appears ``max_per_component`` times
-    higher up, or whose (method, problem) pair already appears at all (the same pair on another object), is
-    moved behind the others (kept, not dropped), so the head of the list is not ten variants of one idea.
-    Order among the moved topics is preserved."""
+    """Greedy re-ordering in rounds: within a round, a topic whose method or problem already appears
+    ``max_per_component`` times, or whose (method, problem) pair already appears at all (the same pair on
+    another object), is deferred to the next round (kept, not dropped). So the head is not ten variants of one
+    idea, and the topics deferred from round 1 come back spread out again rather than as one block of
+    "stable grasping" variants in score order."""
     if max_per_component <= 0:
         return rows
-    seen: dict[int, int] = {}
-    pairs: set[frozenset] = set()
-    head, tail = [], []
-    for r in rows:
-        cids = [c["concept_id"] for c in r.components if c.get("type") in ("method", "problem")]
-        pair = frozenset(cids)
-        if any(seen.get(c, 0) >= max_per_component for c in cids) or (len(cids) >= 2 and pair in pairs):
-            tail.append(r)
-            continue
-        for c in cids:
-            seen[c] = seen.get(c, 0) + 1
-        pairs.add(pair)
-        head.append(r)
-    return head + tail
+    out: list = []
+    pending = rows
+    while pending:
+        seen: dict[int, int] = {}
+        pairs: set[frozenset] = set()
+        tail = []
+        for r in pending:
+            pair = _pair(r)
+            if any(seen.get(c, 0) >= max_per_component for c in pair) or (len(pair) >= 2 and pair in pairs):
+                tail.append(r)
+                continue
+            for c in pair:
+                seen[c] = seen.get(c, 0) + 1
+            pairs.add(pair)
+            out.append(r)
+        pending = tail
+    return out
 
 
 def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> list:
@@ -67,6 +75,8 @@ def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> lis
         return rows
     queues = {k: [r for r in rows if getattr(r, "kind", None) == k] for k in every}
     taken: set[int] = set()
+    pairs: set[frozenset] = set()  # a promoted topic must not repeat a (method, problem) pair already listed
+    promoted: set[frozenset] = set()
     out: list = []
     rest = iter(rows)
     while len(out) < min(head_len, len(rows)):
@@ -74,13 +84,16 @@ def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> lis
         kind = next((k for k, n in every.items() if n > 0 and slot % n == 0 and queues[k]), None)
         if kind is not None:
             r = queues[kind].pop(0)
+            if r.id in taken or _pair(r) in pairs:
+                continue
+            promoted.add(_pair(r))
         else:
-            r = next((x for x in rest if x.id not in taken), None)
+            # a topic whose pair a promoted topic already carries moves behind the head
+            r = next((x for x in rest if x.id not in taken and _pair(x) not in promoted), None)
             if r is None:
                 break
-        if r.id in taken:
-            continue
         taken.add(r.id)
+        pairs.add(_pair(r))
         out.append(r)
     out += [r for r in rows if r.id not in taken]
     return out

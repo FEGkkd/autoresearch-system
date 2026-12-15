@@ -138,6 +138,14 @@ rae review-import review_out.jsonl --reviewer "claude (chat review)"   # 写回�
 
 复核结论与 LLM 复核存放在同一字段，注明复核人；不改动确定性分数。被判为 weak 或"组件不成立"（coherent=false）的选题排到最后（不删除），排行榜的 `llm_verdict` 列显示结论。
 
+重新抽取或重建快照后，旧的复核可以带到新快照上（按选题类型 + 组件名匹配，匹配不到的会列出）：
+
+```bash
+rae review-import docs/reviews/dexterous-r10.jsonl --reviewer "claude (chat review)" --snapshot <新快照id>
+```
+
+`docs/reviews/dexterous-r10.jsonl` 是对灵巧手第 10 轮前 200 名的逐条复核（6 个有希望、53 个待定、141 个偏弱）。
+
 ## 目录结构
 
 ```

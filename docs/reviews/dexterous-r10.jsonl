@@ -1,0 +1,200 @@
+{"topic_id": 2958303, "verdict": "promising", "coherent": true, "issues": [], "note": "Tactile-conditioned world-action model for grasp stability: WAMs in the corpus are vision-only; adding tactile prediction of slip is a concrete, testable gap."}
+{"topic_id": 2958308, "verdict": "uncertain", "coherent": true, "issues": ["likely done outside corpus"], "note": "Tactile pretraining for grasp-stability prediction has a pre-2025 literature; check novelty before committing."}
+{"topic_id": 2958312, "verdict": "uncertain", "coherent": true, "issues": ["niche fit"], "note": "World-action model on sEMG-driven hand control (predict outcome of EMG commands) is coherent but far from the WAM community; small data."}
+{"topic_id": 2958318, "verdict": "uncertain", "coherent": true, "issues": ["generic method", "likely done outside corpus"], "note": "'Foundation models' is too broad; tactile foundation models (2025) already target grasp stability."}
+{"topic_id": 2963546, "verdict": "uncertain", "coherent": true, "issues": ["likely done outside corpus"], "note": "Bimanual/coordinated VLAs already exist (e.g. bimanual VLA work 2024-25); 'coordinated manipulation' has only 8 papers here."}
+{"topic_id": 2958326, "verdict": "weak", "coherent": true, "issues": ["already done (wording differs)"], "note": "Visuo-tactile policies are an active line (e.g. ViTacDex in this corpus); the pair is only 'new' because the corpus words differ."}
+{"topic_id": 2958353, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Randomising EMG signal properties for cross-session/cross-user robust hand control is coherent; overlaps with EMG data augmentation."}
+{"topic_id": 2958379, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Generic sEMG foundation models for hand/gesture control were published in 2025."}
+{"topic_id": 2958350, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Impedance-aware retargeting so humanoid hands keep contact during motion transfer is coherent; retargeting is mostly kinematic today."}
+{"topic_id": 2963387, "verdict": "weak", "coherent": false, "issues": ["components do not fit"], "note": "RL x 'semantic alignment' (a text-to-motion evaluation term) is not a research question."}
+{"topic_id": 2958331, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Flow matching is a generative policy/model class; 'tactile perception' as stated is not a generation problem."}
+{"topic_id": 2958363, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Tactile MPC has existed since 2018; not novel."}
+{"topic_id": 2958339, "verdict": "uncertain", "coherent": true, "issues": ["likely done outside corpus"], "note": "Tactile impedance control for in-hand manipulation has classical precedents; may still work as a learning+impedance hybrid."}
+{"topic_id": 2958356, "verdict": "weak", "coherent": true, "issues": ["already standard"], "note": "Retargeting is routinely posed as a multi-term optimisation; nothing new."}
+{"topic_id": 2963751, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'High-dimensional control' is a property of hands, not a problem; diffusion for high-DoF hand control already exists."}
+{"topic_id": 2958421, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Tactile sim-to-real insertion with domain randomisation is established (2023-24)."}
+{"topic_id": 2958376, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Multi-objective optimisation here means hand design optimisation; pairing it with contact-rich manipulation policies has no clear question."}
+{"topic_id": 2776854, "verdict": "uncertain", "coherent": true, "issues": ["evidence mismatch"], "note": "Evidence for 'adaptive grasping' is mechanical adaptivity of soft hands, not adaptation to objects; WAM x grasp adaptation is plausible but vague."}
+{"topic_id": 2776244, "verdict": "weak", "coherent": true, "issues": ["already standard"], "note": "Grasp synthesis is already formulated with multiple objectives (force closure, reachability, collision)."}
+{"topic_id": 2963264, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Limited generalization' is a property of policies, not a task."}
+{"topic_id": 2958411, "verdict": "weak", "coherent": false, "issues": ["vague object", "evidence mismatch"], "note": "'Grasped object' adds nothing; 'adaptive grasping' evidence is soft-hand mechanics."}
+{"topic_id": 2958556, "verdict": "uncertain", "coherent": true, "issues": [], "note": "EMG-driven continuous teleoperation of dexterous hands is coherent; EMG teleop exists but continuous multi-finger control remains open."}
+{"topic_id": 2958436, "verdict": "weak", "coherent": false, "issues": ["vague object", "evidence mismatch"], "note": "Same issue as pretraining x adaptive grasping on 'grasped object'."}
+{"topic_id": 2958406, "verdict": "promising", "coherent": true, "issues": [], "note": "Impedance control for dexterous interaction with articulated objects (doors, drawers, tools with joints) is concrete; most dexterous work on articulated objects is kinematic/visual."}
+{"topic_id": 2963670, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Balancing' comes from 'balancing the preservation of knowledge' - not a task."}
+{"topic_id": 2958559, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Duplicate idea of domain randomization for sEMG hand control (#7)."}
+{"topic_id": 2958583, "verdict": "uncertain", "coherent": true, "issues": ["generic method"], "note": "Fine-tuning a policy with tactile input for precise grasping is plausible but generic."}
+{"topic_id": 2777641, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "SAC on contact-rich manipulation is a standard RL baseline."}
+{"topic_id": 2958446, "verdict": "uncertain", "coherent": true, "issues": ["likely done outside corpus"], "note": "Tactile compliant control for in-hand manipulation has precedents; overlaps #13."}
+{"topic_id": 2963530, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Limited generalization' is not a task."}
+{"topic_id": 2958681, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "PPO with tactile observations for grasping is routine."}
+{"topic_id": 2778261, "verdict": "weak", "coherent": false, "issues": ["generic method", "off-topic problem"], "note": "Fine-tuning x path planning (manipulator RRT papers) is not a dexterous-hand question."}
+{"topic_id": 2958469, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Compliance-aware retargeting for humanoid hands; overlaps #9."}
+{"topic_id": 2958641, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Visuomotor (camera) policies for sEMG continuous control mix two unrelated input channels."}
+{"topic_id": 2963288, "verdict": "weak", "coherent": true, "issues": ["outdated method"], "note": "CNNs for motion retargeting: generic architecture choice, not a research question."}
+{"topic_id": 2958753, "verdict": "uncertain", "coherent": true, "issues": ["likely done outside corpus"], "note": "Tactile MPC for precise grasping has precedents."}
+{"topic_id": 2958715, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Trajectory optimisation with tactile contact models for insertion: plausible, partly explored."}
+{"topic_id": 2780716, "verdict": "uncertain", "coherent": true, "issues": ["generic method"], "note": "Pretraining for bimanual coordination is broad; large bimanual pretrained policies exist."}
+{"topic_id": 2777529, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Diffusion policies for bimanual coordinated manipulation are widespread (2023-25)."}
+{"topic_id": 2963340, "verdict": "weak", "coherent": true, "issues": ["duplicate of #4", "generic method"], "note": "Same pair as #4 (foundation models x stable grasping) under a mislabeled paradigm."}
+{"topic_id": 2958733, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus", "off-topic"], "note": "PPO for humanoid motion is the standard recipe; not a dexterous-hand question."}
+{"topic_id": 2778368, "verdict": "weak", "coherent": false, "issues": ["generic method", "off-topic problem"], "note": "Foundation models x manipulator path planning (RRT papers) has no clear question."}
+{"topic_id": 2777129, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus", "off-topic"], "note": "PPO for path planning is routine."}
+{"topic_id": 2958694, "verdict": "weak", "coherent": true, "issues": ["off-topic", "already done"], "note": "Adaptive control for humanoid locomotion is classical and outside the dexterous-hand focus."}
+{"topic_id": 2963706, "verdict": "weak", "coherent": false, "issues": ["wrong paradigm label", "generic method"], "note": "'Kinematic model' is a modelling step, not a transferable paradigm."}
+{"topic_id": 2775768, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Behaviour cloning for hand-object interaction is the default approach."}
+{"topic_id": 2779496, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Visuomotor policies that track a reference finger trajectory (e.g. handwriting) are plausible but narrow."}
+{"topic_id": 2958847, "verdict": "weak", "coherent": false, "issues": ["generic method", "off-topic"], "note": "'Regression' for humanoid locomotion is not a research question."}
+{"topic_id": 2958617, "verdict": "weak", "coherent": false, "issues": ["generic method"], "note": "'Neural network' is too generic."}
+{"topic_id": 2963259, "verdict": "uncertain", "coherent": true, "issues": ["vague problem"], "note": "'Continuous control' is broad; continuous (not discrete-grasp) teleoperation of prosthetic/dexterous hands may be meant."}
+{"topic_id": 2777489, "verdict": "uncertain", "coherent": true, "issues": [], "note": "TCNs on tactile time series for contact-rich manipulation (slip/contact event detection) is plausible but incremental."}
+{"topic_id": 2958763, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch", "off-topic"], "note": "Static (virtual-work) mechanism models for humanoid locomotion: no fit."}
+{"topic_id": 2958652, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Temporal tactile models (LSTM) to keep object state under visual occlusion is a sensible direction; LSTM itself is dated."}
+{"topic_id": 2958760, "verdict": "weak", "coherent": false, "issues": ["vague method", "object mismatch"], "note": "'RL-based' x visual perception on 'human operator' does not form a question."}
+{"topic_id": 2963341, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Limited generalization' is not a task."}
+{"topic_id": 2958910, "verdict": "promising", "coherent": true, "issues": [], "note": "A shared visuo-tactile (cross-embodiment) representation for tactile insertion is concrete and fits the 2026 cross-embodiment trend."}
+{"topic_id": 2776350, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Visual representations for navigation is a different field."}
+{"topic_id": 2958710, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Quasi-static contact models with tactile feedback for in-hand manipulation: classical but could pair with learning."}
+{"topic_id": 2776624, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'High-dimensional control' is a property, not a problem."}
+{"topic_id": 2963309, "verdict": "weak", "coherent": true, "issues": ["near duplicates exist", "already done outside corpus"], "note": "Diffusion policies for grasping are well explored; near_cooc=2."}
+{"topic_id": 2958774, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Static mechanism models do not address visual occlusion."}
+{"topic_id": 2959409, "verdict": "promising", "coherent": true, "issues": [], "note": "Tactile-feedback teleoperation for dynamic dexterous manipulation (throwing, catching, fast regrasp): most dexterous teleop is kinematic and slow; tactile/haptic feedback at speed is open."}
+{"topic_id": 2779110, "verdict": "promising", "coherent": true, "issues": [], "note": "Contact-aware retargeting using tactile representations (retarget where/how hard the human touches, not just joint angles) is a sharp gap; 'Hear the Contact' shows the need."}
+{"topic_id": 2959226, "verdict": "uncertain", "coherent": true, "issues": [], "note": "RL for intuitive EMG prosthesis control (human-in-the-loop adaptation) is coherent; some 2024-25 work exists."}
+{"topic_id": 2963267, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "Teleoperated data for functional grasping is common (DexFunc-style datasets)."}
+{"topic_id": 2777226, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Direct control' is a phrase from evaluation set-ups, not a problem."}
+{"topic_id": 2776562, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'High-dimensional control' is not a problem."}
+{"topic_id": 2959565, "verdict": "weak", "coherent": false, "issues": ["vague object", "already done"], "note": "IL for grasp planning is standard; 'grasped object' adds nothing."}
+{"topic_id": 2780164, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Direct control' is not a problem."}
+{"topic_id": 2963656, "verdict": "uncertain", "coherent": true, "issues": ["vague problem"], "note": "Same reading as continuous prosthetic control; IL for continuous finger control from demonstrations is plausible."}
+{"topic_id": 2959617, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "A kinematic model does not resolve visual occlusion by itself."}
+{"topic_id": 2779390, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "TCN for grasp classification is incremental."}
+{"topic_id": 2959265, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Compliance to absorb sim-to-real contact error on humanoid hands is plausible (ReDex-like)."}
+{"topic_id": 2959023, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "BC for human-robot collaboration is common."}
+{"topic_id": 2963766, "verdict": "weak", "coherent": true, "issues": ["near duplicate", "already done"], "note": "Diffusion models for bimanual coordination are common; near_cooc=1."}
+{"topic_id": 2959304, "verdict": "weak", "coherent": false, "issues": ["generic method"], "note": "Kinematic models for humanoid HOI are a modelling step, not a question."}
+{"topic_id": 2780046, "verdict": "weak", "coherent": true, "issues": ["off-topic", "already done"], "note": "Flow-matching whole-body control is a humanoid-locomotion topic with recent work."}
+{"topic_id": 2782915, "verdict": "weak", "coherent": false, "issues": ["vague method"], "note": "'Adaptive learning' is not a method."}
+{"topic_id": 2959172, "verdict": "weak", "coherent": false, "issues": ["generic method"], "note": "'Dynamic model' x HRC on 'human operator' has no question."}
+{"topic_id": 2963663, "verdict": "weak", "coherent": true, "issues": ["off-topic", "already done"], "note": "IL for arm trajectory planning (welding) is outside dexterous hands and common."}
+{"topic_id": 2959979, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Trajectory optimisation does not address visual occlusion."}
+{"topic_id": 2776054, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Residual policies for navigation are outside dexterous hands."}
+{"topic_id": 2959205, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Learning safe physical interaction from demonstrations for hand-held collaboration; broad."}
+{"topic_id": 2958925, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "SAC is just an RL algorithm choice; bimanual articulated-object manipulation with RL exists."}
+{"topic_id": 2963258, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Teleoperation for dynamic dexterous skills is hard (latency); partly covered by #62, which adds tactile feedback."}
+{"topic_id": 2959224, "verdict": "weak", "coherent": false, "issues": ["fragment method"], "note": "'3d models' evidence is unrelated (dental training)."}
+{"topic_id": 2960114, "verdict": "weak", "coherent": true, "issues": ["off-topic", "generic method"], "note": "CNN for humanoid locomotion: not a question."}
+{"topic_id": 2781321, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Sim-to-real collision/contact detection for dexterous hands is plausible but vague."}
+{"topic_id": 2778465, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Action representations for whole-body loco-manipulation coordination is active in 2026; may be crowded."}
+{"topic_id": 2963350, "verdict": "weak", "coherent": false, "issues": ["vague problem", "wrong paradigm label"], "note": "Foundation models x 'policy generalization' is a restatement, not a question."}
+{"topic_id": 2959444, "verdict": "weak", "coherent": false, "issues": ["object mismatch"], "note": "Trajectory optimisation for HRC 'on human operator' is ill-posed."}
+{"topic_id": 2779785, "verdict": "weak", "coherent": true, "issues": ["off-topic", "already done"], "note": "Generative whole-body control is a humanoid-locomotion topic with recent work."}
+{"topic_id": 2959184, "verdict": "weak", "coherent": false, "issues": ["vague method"], "note": "'Modular architecture' evidence is hardware/system design, not a method."}
+{"topic_id": 2779073, "verdict": "uncertain", "coherent": true, "issues": ["near duplicate"], "note": "Duplicate of #89."}
+{"topic_id": 2963317, "verdict": "weak", "coherent": false, "issues": ["vague problem", "near duplicates exist"], "note": "Diffusion policy x 'continuous control' is vague; near_cooc=1."}
+{"topic_id": 2779565, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Direct control' is not a problem."}
+{"topic_id": 2780381, "verdict": "weak", "coherent": true, "issues": ["method-problem mismatch"], "note": "Diffusion models for collision detection: weak fit."}
+{"topic_id": 2959167, "verdict": "weak", "coherent": true, "issues": ["already done outside corpus"], "note": "RL for dexterous grasp synthesis is an established line."}
+{"topic_id": 2960258, "verdict": "weak", "coherent": true, "issues": ["off-topic", "already done"], "note": "Adaptive control for humanoid sim-to-real is generic."}
+{"topic_id": 2963701, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Limited generalization' is not a task."}
+{"topic_id": 2960412, "verdict": "weak", "coherent": false, "issues": ["method-problem mismatch"], "note": "Imitation learning is not a tool for EMG pattern recognition."}
+{"topic_id": 2777770, "verdict": "weak", "coherent": false, "issues": ["vague method", "vague problem"], "note": "'Two-stage' x 'limited generalization': no question."}
+{"topic_id": 2959582, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "SAC is an RL algorithm choice; RL for hand-object interaction is well covered."}
+{"topic_id": 2959804, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "RL policies applied to visual perception of a human operator does not form a research question."}
+{"topic_id": 2963667, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Imitation learning for grasp planning is an established line of work."}
+{"topic_id": 2960237, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Humanoid locomotion is outside dexterous hands."}
+{"topic_id": 2960155, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Whole-body humanoid HOI curriculum is outside dexterous hands."}
+{"topic_id": 2963253, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Covariate shift' is a generic learning property, not a manipulation problem."}
+{"topic_id": 2960197, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Humanoid locomotion is outside dexterous hands."}
+{"topic_id": 2959692, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Regression is too generic to define a topic."}
+{"topic_id": 2959888, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Adaptive control for bimanual articulated objects is broad and not specific."}
+{"topic_id": 2963256, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Inefficient exploration' is a generic RL property, not a manipulation problem."}
+{"topic_id": 2959887, "verdict": "weak", "coherent": true, "issues": ["off-topic"], "note": "Humanoid motion planning is outside dexterous hands."}
+{"topic_id": 2959971, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Kinematic model for long-horizon tasks is too generic."}
+{"topic_id": 2960670, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "A dynamics model for dynamic manipulation is tautological."}
+{"topic_id": 2960108, "verdict": "weak", "coherent": true, "issues": ["off-topic", "generic method"], "note": "Policy optimization for motion planning is not a dexterous-hand topic."}
+{"topic_id": 2963700, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Data scarcity' is a generic property, not a problem."}
+{"topic_id": 2959761, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Sim-to-real for real-time sEMG hand control is plausible but loosely specified."}
+{"topic_id": 2959581, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Residual correction on top of an sEMG decoder for precise prosthetic control is plausible; check prior myoelectric residual work."}
+{"topic_id": 2959717, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Visual representations for precise tactile-guided manipulation; visuo-tactile representation work is crowded."}
+{"topic_id": 2790603, "verdict": "promising", "coherent": true, "issues": [], "note": "Tactile-aware dexterous grasp synthesis: grasp generators rarely use tactile representations; concrete and testable."}
+{"topic_id": 2960033, "verdict": "weak", "coherent": true, "issues": ["generic method", "off-topic"], "note": "Self-supervised learning for long-horizon humanoid tasks is generic and outside dexterous hands."}
+{"topic_id": 2788603, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Generative models for trajectory tracking: tracking is a control problem; pairing is generic."}
+{"topic_id": 2960483, "verdict": "weak", "coherent": true, "issues": ["vague method", "off-topic"], "note": "'Adaptive learning' is not a concrete method; humanoid sim-to-real is outside the hand focus."}
+{"topic_id": 2963696, "verdict": "weak", "coherent": false, "issues": ["incoherent transfer"], "note": "A kinematic-model-for-navigation paradigm does not transfer to visual perception."}
+{"topic_id": 2960337, "verdict": "weak", "coherent": true, "issues": ["generic method", "off-topic"], "note": "Regression for humanoid long-horizon tasks is too generic."}
+{"topic_id": 2960241, "verdict": "weak", "coherent": true, "issues": ["generic method", "already done"], "note": "Transformer-based grasp planning is established."}
+{"topic_id": 2776515, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Limiting generalization' is a sentence fragment, not a problem."}
+{"topic_id": 2779202, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Compliance control does not address navigation."}
+{"topic_id": 2963233, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Limited generalization' is a generic property, not a problem."}
+{"topic_id": 2782235, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Using pretrained manipulation policies as priors for dexterous grasp synthesis is possible but loosely specified."}
+{"topic_id": 2960119, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "'Modular architecture' is not a research method."}
+{"topic_id": 2960747, "verdict": "weak", "coherent": true, "issues": ["vague method", "already done"], "note": "Tactile sensing under visual occlusion is the standard motivation for tactile work; 'embodied agents' adds nothing."}
+{"topic_id": 2778013, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Action representations address the human-robot action gap more than the visual gap; framing needs care."}
+{"topic_id": 2963612, "verdict": "weak", "coherent": false, "issues": ["vague problem"], "note": "'Data scarcity' is a generic property, not a problem."}
+{"topic_id": 2960499, "verdict": "uncertain", "coherent": true, "issues": ["already explored"], "note": "VR teleoperation with tactile feedback for precise manipulation exists (haptic gloves); incremental."}
+{"topic_id": 2960181, "verdict": "weak", "coherent": false, "issues": ["fragment method"], "note": "'3d models' evidence is unrelated (dental training, demo models)."}
+{"topic_id": 2780235, "verdict": "weak", "coherent": true, "issues": ["generic method", "off-topic"], "note": "Dynamic models for humanoid whole-body coordination is generic and outside the hand focus."}
+{"topic_id": 2776611, "verdict": "weak", "coherent": true, "issues": ["already done", "off-topic"], "note": "Residual policies for mobile manipulation are established and not hand-specific."}
+{"topic_id": 2963541, "verdict": "uncertain", "coherent": true, "issues": ["crowded"], "note": "VLA for precise dexterous grasping is an active, crowded direction (near co-occurrence 2)."}
+{"topic_id": 2959929, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Policy optimization for visual perception of a human operator does not form a research question."}
+{"topic_id": 2961373, "verdict": "uncertain", "coherent": true, "issues": ["duplicate"], "note": "Same idea as rank 62 (teleoperation for dynamic manipulation with tactile feedback)."}
+{"topic_id": 2777407, "verdict": "uncertain", "coherent": true, "issues": ["crowded"], "note": "VLM guidance for high-precision dexterous manipulation; VLMs are slow and coarse for precision, so it needs a concrete hook."}
+{"topic_id": 2960663, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "RL for real-time sEMG prosthesis control is an existing line of work."}
+{"topic_id": 2963711, "verdict": "weak", "coherent": false, "issues": ["incoherent transfer"], "note": "A kinematic-model-for-navigation paradigm says nothing about precision manipulation."}
+{"topic_id": 2960492, "verdict": "weak", "coherent": false, "issues": ["fragment method"], "note": "'3d models' evidence is unrelated (dental training, demo models)."}
+{"topic_id": 2785199, "verdict": "weak", "coherent": true, "issues": ["generic method", "off-topic"], "note": "Transformers for humanoid whole-body coordination is generic."}
+{"topic_id": 2961117, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Transformer-based sEMG pattern recognition is well established."}
+{"topic_id": 2960474, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "'Neural network' is too generic to define a topic."}
+{"topic_id": 2963669, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Imitation learning for precise dexterous grasping is established."}
+{"topic_id": 2960545, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "LSTM decoders for sEMG control are standard."}
+{"topic_id": 2960192, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Self-supervised alignment of human and robot hand data for articulated objects is plausible but loosely specified."}
+{"topic_id": 2959972, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "'Modular architecture' is not a research method."}
+{"topic_id": 2960991, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "'Two-stage' is a design pattern, not a method."}
+{"topic_id": 2963397, "verdict": "weak", "coherent": true, "issues": ["crowded"], "note": "RL for cross-object generalization in dexterous manipulation is the mainstream goal of the field."}
+{"topic_id": 2961062, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Signed distance fields have no clear role in sEMG control."}
+{"topic_id": 2959877, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Policy optimization for finger trajectory tracking is generic."}
+{"topic_id": 2960567, "verdict": "uncertain", "coherent": true, "issues": [], "note": "SDF-based contact correspondence to bridge human-robot hand embodiment gap on articulated objects; plausible but thinly evidenced."}
+{"topic_id": 2961173, "verdict": "weak", "coherent": true, "issues": ["vague method", "vague problem"], "note": "'Adaptive learning' for 'human interaction' on a prosthesis is too vague."}
+{"topic_id": 2963386, "verdict": "weak", "coherent": true, "issues": ["crowded"], "note": "RL for task generalization in dexterous manipulation is the mainstream goal of the field."}
+{"topic_id": 2777319, "verdict": "uncertain", "coherent": true, "issues": ["crowded"], "note": "Sim-to-real bimanual coordination for dexterous hands is active; incremental unless tied to a specific task."}
+{"topic_id": 2779067, "verdict": "uncertain", "coherent": true, "issues": ["already explored"], "note": "Teleoperation data for functional (tool-use) grasping exists; incremental."}
+{"topic_id": 2962061, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Teleoperation is not a method for sEMG pattern recognition."}
+{"topic_id": 2782230, "verdict": "weak", "coherent": true, "issues": ["poor fit"], "note": "LLMs are not a sensible tool for collision detection."}
+{"topic_id": 2963712, "verdict": "weak", "coherent": false, "issues": ["fragment problem", "incoherent transfer"], "note": "'Everyday' is a fragment; the navigation paradigm does not transfer."}
+{"topic_id": 2961572, "verdict": "weak", "coherent": true, "issues": ["vague method", "crowded"], "note": "'Pretrained model' for tactile contact-rich manipulation is too vague; tactile pretraining is crowded."}
+{"topic_id": 2778004, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Limiting generalization' is a sentence fragment, not a problem."}
+{"topic_id": 2961147, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Pretrained (foundation) sEMG models for real-time control are emerging; plausible but loosely specified."}
+{"topic_id": 2961155, "verdict": "weak", "coherent": true, "issues": ["vague method"], "note": "'RL-based' safe interaction with a human operator is too vague."}
+{"topic_id": 2963694, "verdict": "weak", "coherent": false, "issues": ["incoherent transfer"], "note": "A kinematic-model-for-navigation paradigm does not transfer to rapid adaptation."}
+{"topic_id": 2960977, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Shared control for operator-in-the-loop assembly with dexterous hands is plausible; shared autonomy for assembly exists."}
+{"topic_id": 2783558, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "'Two-stage' is a design pattern, not a method."}
+{"topic_id": 2777369, "verdict": "weak", "coherent": true, "issues": ["crowded"], "note": "Imitation learning for zero-shot generalization is the mainstream goal; not a topic."}
+{"topic_id": 2961997, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "LSTM decoders for intuitive EMG control are standard."}
+{"topic_id": 2963695, "verdict": "weak", "coherent": false, "issues": ["incoherent transfer"], "note": "A kinematic-model-for-navigation paradigm does not transfer to human-robot interaction."}
+{"topic_id": 2776861, "verdict": "weak", "coherent": true, "issues": ["already done", "off-topic"], "note": "Pretrained policies for mobile manipulation are established and not hand-specific."}
+{"topic_id": 2960998, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Self-supervised representations for long-horizon deformable-object manipulation; plausible but broad."}
+{"topic_id": 2779816, "verdict": "weak", "coherent": false, "issues": ["fragment problem"], "note": "'Balancing' evidence refers to trade-offs, not a manipulation problem."}
+{"topic_id": 2779357, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Tactile representations to reduce covariate shift in closed-loop dexterous policies; plausible angle, thin evidence."}
+{"topic_id": 2963697, "verdict": "weak", "coherent": false, "issues": ["incoherent transfer"], "note": "A kinematic-model-for-navigation paradigm does not transfer to human interaction."}
+{"topic_id": 2776919, "verdict": "uncertain", "coherent": true, "issues": ["duplicate"], "note": "Pair-level version of rank 1 (world-action model for stable grasping)."}
+{"topic_id": 2776472, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "Pretraining for stable grasping is generic."}
+{"topic_id": 2958304, "verdict": "weak", "coherent": false, "issues": ["fragment object", "duplicate"], "note": "'TPU' is a material for finger covers, not a manipulation object; otherwise a duplicate of rank 1."}
+{"topic_id": 2958343, "verdict": "uncertain", "coherent": true, "issues": ["already explored"], "note": "Tactile MPC for grasp stability and slip control has prior work; incremental."}
+{"topic_id": 2963731, "verdict": "uncertain", "coherent": true, "issues": ["crowded"], "note": "World-action models that predict through visual occlusion (with touch) are plausible; near co-occurrence 2 suggests early work exists."}
+{"topic_id": 2958323, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Visuo-tactile visuomotor policies for stable grasping are established."}
+{"topic_id": 2958309, "verdict": "weak", "coherent": false, "issues": ["fragment object"], "note": "'TPU' is a material for finger covers, not a manipulation object."}
+{"topic_id": 2777823, "verdict": "weak", "coherent": true, "issues": ["vague problem"], "note": "'Robotic hand control' is too broad to define a topic."}
+{"topic_id": 2958348, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Generative grasp models conditioned on tactile feedback for stability; overlaps rank 1 and the tactile grasp-synthesis topic."}
+{"topic_id": 2958310, "verdict": "weak", "coherent": false, "issues": ["fragment object"], "note": "'Hydrogel' is a sensor material; a world-action model has no role there."}
+{"topic_id": 2958384, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Visuomotor policies are not an sEMG control method."}
+{"topic_id": 2958314, "verdict": "weak", "coherent": false, "issues": ["fragment object"], "note": "'Skin' mixes tactile skins and human skin; topic is incoherent."}
+{"topic_id": 2958313, "verdict": "uncertain", "coherent": true, "issues": [], "note": "World-action models for prosthetic hand control (predicting grasp outcomes for shared control) is unusual but conceivable."}
+{"topic_id": 2958319, "verdict": "weak", "coherent": false, "issues": ["fragment object"], "note": "'TPU' is a material, not a manipulation object."}
+{"topic_id": 2777409, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Visuomotor policies for stable grasping are established."}
+{"topic_id": 2958368, "verdict": "uncertain", "coherent": true, "issues": ["crowded"], "note": "Generative models for tactile perception (tactile image synthesis, sim-to-real) is active."}
+{"topic_id": 2776223, "verdict": "weak", "coherent": false, "issues": ["incoherent"], "note": "Visuomotor policies do not address tactile perception."}
+{"topic_id": 2777521, "verdict": "uncertain", "coherent": true, "issues": [], "note": "Flow matching for tactile signal generation or tactile-conditioned policies; plausible, thin evidence."}
+{"topic_id": 2958413, "verdict": "weak", "coherent": true, "issues": ["generic method"], "note": "A dynamics model for tactile perception is generic."}
+{"topic_id": 2775875, "verdict": "weak", "coherent": true, "issues": ["already done"], "note": "Impedance control for in-hand manipulation is classic."}
