@@ -370,3 +370,15 @@ def test_plan_metrics_and_datasets_are_measurable_and_named(db, demo_domain):
         plan = deterministic_plan(db, t, view)
         assert all(_metric_ok(view, m["concept_id"]) for m in plan["metrics"])
         assert all(_dataset_ok(view, d["concept_id"]) for d in plan["datasets"])
+
+
+def test_dedup_keeps_the_reviewed_member_of_a_group():
+    from types import SimpleNamespace
+
+    from rae.topics.dedup import _prefer_reviewed
+
+    rows = [SimpleNamespace(id=1, llm_review=None), SimpleNamespace(id=2, llm_review={"verdict": "promising"}),
+            SimpleNamespace(id=3, llm_review=None), SimpleNamespace(id=4, llm_review=None)]
+    kept, dup = _prefer_reviewed(rows, [0, 3], {2: 1, 3: 1})
+    assert [rows[i].id for i in kept] == [2, 4]
+    assert dup == {1: 2, 3: 2}
