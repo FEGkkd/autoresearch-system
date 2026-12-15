@@ -138,7 +138,12 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
 
     kept = [rows[i] for i in kept]
     rejected = [r for r in kept if is_rejected(r.llm_review)]  # reviewed as weak / incoherent: kept, ranked last
-    kept_rows = diversify([r for r in kept if not is_rejected(r.llm_review)], max_per_component)
+    # topics a reviewer judged promising claim their component and pair slots first (in score order), so a
+    # weaker topic on the same (method, problem) pair cannot push them into the overflow
+    promising = [r for r in kept if (r.llm_review or {}).get("verdict") == "promising" and not is_rejected(r.llm_review)]
+    pids = {r.id for r in promising}
+    others = [r for r in kept if r.id not in pids and not is_rejected(r.llm_review)]
+    kept_rows = diversify(promising + others, max_per_component)
     kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote) + rejected
     for r, row in enumerate(kept_rows, start=1):
         s.execute(update(Topic).where(Topic.id == row.id).values(rank=r))
