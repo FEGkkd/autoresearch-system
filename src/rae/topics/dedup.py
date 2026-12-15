@@ -35,27 +35,35 @@ def pareto_ranks(F: np.ndarray) -> np.ndarray:
     return ranks
 
 
+def _pair(r) -> frozenset:
+    return frozenset(c["concept_id"] for c in r.components if c.get("type") in ("method", "problem"))
+
+
 def diversify(rows: list, max_per_component: int) -> list:
-    """Greedy re-ordering: a topic whose method or problem already appears ``max_per_component`` times
-    higher up, or whose (method, problem) pair already appears at all (the same pair on another object), is
-    moved behind the others (kept, not dropped), so the head of the list is not ten variants of one idea.
-    Order among the moved topics is preserved."""
+    """Greedy re-ordering in rounds: within a round, a topic whose method or problem already appears
+    ``max_per_component`` times, or whose (method, problem) pair already appears at all (the same pair on
+    another object), is deferred to the next round (kept, not dropped). So the head is not ten variants of one
+    idea, and the topics deferred from round 1 come back spread out again rather than as one block of
+    "stable grasping" variants in score order."""
     if max_per_component <= 0:
         return rows
-    seen: dict[int, int] = {}
-    pairs: set[frozenset] = set()
-    head, tail = [], []
-    for r in rows:
-        cids = [c["concept_id"] for c in r.components if c.get("type") in ("method", "problem")]
-        pair = frozenset(cids)
-        if any(seen.get(c, 0) >= max_per_component for c in cids) or (len(cids) >= 2 and pair in pairs):
-            tail.append(r)
-            continue
-        for c in cids:
-            seen[c] = seen.get(c, 0) + 1
-        pairs.add(pair)
-        head.append(r)
-    return head + tail
+    out: list = []
+    pending = rows
+    while pending:
+        seen: dict[int, int] = {}
+        pairs: set[frozenset] = set()
+        tail = []
+        for r in pending:
+            pair = _pair(r)
+            if any(seen.get(c, 0) >= max_per_component for c in pair) or (len(pair) >= 2 and pair in pairs):
+                tail.append(r)
+                continue
+            for c in pair:
+                seen[c] = seen.get(c, 0) + 1
+            pairs.add(pair)
+            out.append(r)
+        pending = tail
+    return out
 
 
 def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> list:
@@ -67,6 +75,8 @@ def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> lis
         return rows
     queues = {k: [r for r in rows if getattr(r, "kind", None) == k] for k in every}
     taken: set[int] = set()
+    pairs: set[frozenset] = set()  # a promoted topic must not repeat a (method, problem) pair already listed
+    promoted: set[frozenset] = set()
     out: list = []
     rest = iter(rows)
     while len(out) < min(head_len, len(rows)):
@@ -74,13 +84,16 @@ def promote_kinds(rows: list, every: dict[str, int], head_len: int = 500) -> lis
         kind = next((k for k, n in every.items() if n > 0 and slot % n == 0 and queues[k]), None)
         if kind is not None:
             r = queues[kind].pop(0)
+            if r.id in taken or _pair(r) in pairs:
+                continue
+            promoted.add(_pair(r))
         else:
-            r = next((x for x in rest if x.id not in taken), None)
+            # a topic whose pair a promoted topic already carries moves behind the head
+            r = next((x for x in rest if x.id not in taken and _pair(x) not in promoted), None)
             if r is None:
                 break
-        if r.id in taken:
-            continue
         taken.add(r.id)
+        pairs.add(_pair(r))
         out.append(r)
     out += [r for r in rows if r.id not in taken]
     return out
@@ -91,7 +104,8 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
                    promote: dict[str, int] | None = None) -> dict:
     s.execute(update(Topic).where(Topic.snapshot_id == snapshot_id).values(duplicate_of=None, rank=None, pareto_rank=None))
     rows = s.execute(
-        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind)
+        select(Topic.id, Topic.title, Topic.components, Topic.features, Topic.total_score, Topic.kind,
+               Topic.llm_review)
         .where(Topic.snapshot_id == snapshot_id, Topic.tier >= 2)
         .order_by(Topic.total_score.desc()).limit(top_n)
     ).all()
@@ -120,9 +134,12 @@ def dedup_and_rank(s: Session, snapshot_id: int, top_n: int = 3000, threshold: f
     for tid, d in dup_of.items():
         s.execute(update(Topic).where(Topic.id == tid).values(duplicate_of=d))
     from rae.scoring.features import DIMENSIONS
+    from rae.scoring.llm_review import is_rejected
 
-    kept_rows = diversify([rows[i] for i in kept], max_per_component)
-    kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote)
+    kept = [rows[i] for i in kept]
+    rejected = [r for r in kept if is_rejected(r.llm_review)]  # reviewed as weak / incoherent: kept, ranked last
+    kept_rows = diversify([r for r in kept if not is_rejected(r.llm_review)], max_per_component)
+    kept_rows = promote_kinds(kept_rows, DEFAULT_PROMOTE if promote is None else promote) + rejected
     for r, row in enumerate(kept_rows, start=1):
         s.execute(update(Topic).where(Topic.id == row.id).values(rank=r))
     P = kept_rows[:pareto_n]

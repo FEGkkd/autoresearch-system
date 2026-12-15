@@ -127,6 +127,25 @@ rae review <snapshot_id> --top-k 20
 - 本地模型：`RAE_LLM_PROVIDER=openai_compatible RAE_LLM_BASE_URL=http://localhost:11434/v1 RAE_LLM_MODEL=qwen2.5`；本地模型可把单价设为 0。
 - 回测默认不使用 LLM：模型的训练数据可能晚于截止日，会造成泄漏。
 
+### 不用 API key 的复核（离线复核）
+
+```bash
+rae review-export <snapshot_id> --top-k 200 --out review_in.jsonl   # 前 200 名及其原文证据
+# 由人（或在对话里由 Claude）逐条判断，写成 JSON 行：
+# {"topic_id": 123, "verdict": "promising|uncertain|weak", "coherent": true, "issues": ["..."], "note": "..."}
+rae review-import review_out.jsonl --reviewer "claude (chat review)"   # 写回并重排
+```
+
+复核结论与 LLM 复核存放在同一字段，注明复核人；不改动确定性分数。被判为 weak 或"组件不成立"（coherent=false）的选题排到最后（不删除），排行榜的 `llm_verdict` 列显示结论。
+
+重新抽取或重建快照后，旧的复核可以带到新快照上（按选题类型 + 组件名匹配，匹配不到的会列出）：
+
+```bash
+rae review-import docs/reviews/dexterous-r10.jsonl --reviewer "claude (chat review)" --snapshot <新快照id>
+```
+
+`docs/reviews/dexterous-r10.jsonl` 是对灵巧手第 10 轮前 200 名的逐条复核（6 个有希望、53 个待定、141 个偏弱）。
+
 ## 目录结构
 
 ```

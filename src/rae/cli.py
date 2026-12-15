@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import typer
@@ -191,6 +192,42 @@ def review(snapshot_id: int, top_k: int = 10, budget_usd: float | None = None) -
 
     with session_scope() as s:
         _print(review_top(s, snapshot_id, top_k, LLMClient(budget_usd=budget_usd)))
+
+
+@app.command("review-export")
+def review_export(snapshot_id: int, out: Path = typer.Option(..., "--out"), top_k: int = 200) -> None:
+    """Write the top-k ranked topics with their evidence as JSON lines, for an offline reviewer."""
+    from rae.scoring.llm_review import export_for_review
+
+    with session_scope() as s:
+        recs = export_for_review(s, snapshot_id, top_k)
+    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    _print({"exported": len(recs), "file": str(out)})
+
+
+@app.command("review-import")
+def review_import(path: Path, reviewer: str = typer.Option(..., help="who reviewed, e.g. 'claude (chat review)'"),
+                  snapshot: int | None = typer.Option(None, help="carry verdicts over to this (newer) snapshot by "
+                                                                 "matching kind and component names"),
+                  rerank: bool = True) -> None:
+    """Import verdicts (JSON lines: topic_id, verdict promising|uncertain|weak, coherent, issues, note) and
+    re-rank: topics judged weak or incoherent move behind the others (nothing is deleted)."""
+    from rae.db.models import Topic
+    from rae.scoring.llm_review import import_reviews
+    from rae.topics.dedup import dedup_and_rank
+
+    recs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    with session_scope() as s:
+        res = import_reviews(s, recs, reviewer, snapshot_id=snapshot)
+        if rerank and recs:
+            sid = snapshot
+            if sid is None:
+                t = s.get(Topic, int(recs[0]["topic_id"]))
+                sid = t.snapshot_id if t is not None else None
+            if sid is not None:
+                res["rerank"] = dedup_and_rank(s, sid)
+                s.commit()
+        _print(res)
 
 
 @app.command()

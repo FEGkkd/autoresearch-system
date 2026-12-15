@@ -59,6 +59,58 @@ def _neighbours(view: CorpusView, cids: list[int], type_: str, exclude: set[int]
     return sorted(items, key=rank)[:k]
 
 
+def _informative(view: CorpusView, c: int) -> bool:
+    """False for names made only of generic words ("policy learning", "dynamic model", "demonstrations")."""
+    from rae.extract.lexicon import GENERIC, GENERIC_MODIFIERS
+    from rae.topics.generate import FILLER_HEADS
+
+    toks = view.concepts[c][1].split()
+    return bool(toks) and not all(t in GENERIC or t in GENERIC_MODIFIERS or t in FILLER_HEADS for t in toks)
+
+
+def _metric_ok(view: CorpusView, c: int) -> bool:
+    """A usable metric: a short noun phrase ending in a measure word, seen in at least two papers
+    ("grasp success rate"), not a clause fragment ("coordinating contacts", "grasp stability affect real-time")."""
+    from rae.core.text import NOUN_GERUNDS, VERBS
+    from rae.extract.lexicon import HEADS
+
+    toks = view.concepts[c][1].split()
+    if not 1 <= len(toks) <= 4 or view.support.get(c, 0) < 2:
+        return False
+    if toks[-1] not in HEADS["variable"]:
+        return False
+    return not any(t in VERBS or (t.endswith("ing") and t not in NOUN_GERUNDS) for t in toks)
+
+
+def _prefer(items: list[tuple[int, int]], ok) -> list[tuple[int, int]]:
+    good = [x for x in items if ok(x[0])]
+    return good or items
+
+
+def _problem_profile(view: CorpusView, cids: list[int]) -> set[int]:
+    out: set[int] = set()
+    for c in cids:
+        for pid in view.concept_papers.get(c, set()):
+            out |= {x for x in view.paper_concepts.get(pid, ()) if view.type_of(x) == "problem"}
+    return out
+
+
+def _substitutes(view: CorpusView, methods: list[int], candidates: list[tuple[int, int]], ok) -> list[tuple[int, int]]:
+    """Methods used on the target problem whose other problems overlap most with the proposed method's
+    (Jaccard over the problems each is applied to): its substitutes, when no paper names the two together."""
+    mine = _problem_profile(view, methods)
+    scored = []
+    for c, n in candidates:
+        if not ok(c):
+            continue
+        theirs = _problem_profile(view, [c])
+        j = len(mine & theirs) / max(1, len(mine | theirs))
+        if j > 0:
+            scored.append((j, c, n))
+    scored.sort(key=lambda x: -x[0])
+    return [(c, n) for _, c, n in scored[:2]]
+
+
 def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, Any]:
     comps = topic.components
     cids = [c["concept_id"] for c in comps]
@@ -70,11 +122,21 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
     exclude = set(cids)
     # baselines: methods actually used on this problem by several papers (not one-off names)
     rel = methods or None
-    baselines = (_neighbours(view, problems, "method", exclude, 5, specific=True, min_co=2, related=rel)
-                 or _neighbours(view, problems, "method", exclude, 5, related=rel))
-    datasets = (_neighbours(view, problems, "dataset", exclude, 5, min_co=2, prefer_named=True, related=rel)
-                or _neighbours(view, problems, "dataset", exclude, 5, prefer_named=True, related=rel))
-    metrics = _neighbours(view, problems, "variable", exclude, 5, near=problems)
+    inf = lambda c: _informative(view, c)  # noqa: E731
+    on_problem = (_neighbours(view, problems, "method", exclude, 15, specific=True, min_co=2, related=rel)
+                  or _neighbours(view, problems, "method", exclude, 15, related=rel))
+    # the closest alternative to the proposed method: discussed alongside it elsewhere AND used on this problem
+    prob_papers = set().union(*(view.concept_papers.get(p, set()) for p in problems)) if problems else set()
+    alternatives = [(c, n) for c, n in _neighbours(view, methods, "method", exclude, 30, specific=True)
+                    if inf(c) and view.concept_papers.get(c, set()) & prob_papers] if methods else []
+    if methods and not alternatives:  # never named together: fall back to methods that solve the same problems
+        alternatives = _substitutes(view, methods, on_problem, inf)
+    baselines = alternatives[:2] + [x for x in _prefer(on_problem, inf) if x[0] not in {a for a, _ in alternatives[:2]}]
+    baselines = baselines[:5]
+    datasets = _prefer(_neighbours(view, problems, "dataset", exclude, 15, min_co=2, prefer_named=True, related=rel)
+                       or _neighbours(view, problems, "dataset", exclude, 15, prefer_named=True, related=rel), inf)[:5]
+    metrics = _prefer(_neighbours(view, problems, "variable", exclude, 25, near=problems),
+                      lambda c: _metric_ok(view, c))[:5]
     theories = _neighbours(view, methods or cids, "theory", exclude, 3)
     background = []
     for c in cids:
@@ -99,7 +161,8 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
         risks.append("Low confidence: components are thinly supported in the extracted corpus.")
     name = lambda x: view.name(x)  # noqa: E731
     d0 = name(datasets[0][0]) if datasets else "a small self-collected dataset"
-    m0 = name(metrics[0][0]) if metrics else "task success rate"
+    ok_metrics = [x for x, _ in metrics if _metric_ok(view, x)]
+    m0 = name(ok_metrics[0]) if ok_metrics else "task success rate"
     b = [name(x) for x, _ in baselines[:2]] or ["the strongest method in the background papers"]
     mvx = {
         "goal": f"Falsify or support the core hypothesis of '{topic.title}' with the smallest credible experiment.",
@@ -116,7 +179,9 @@ def deterministic_plan(s: Session, topic: Topic, view: CorpusView) -> dict[str, 
         "hypothesis": topic.statement,
         "components": comps,
         "background_papers": background,
-        "baselines": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in baselines],
+        "baselines": [{"concept_id": x, "name": name(x), "co_papers": n,
+                       "role": ("closest alternative to the proposed method" if (x, n) in alternatives[:2]
+                                else "used on this problem")} for x, n in baselines],
         "datasets": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in datasets],
         "metrics": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in metrics],
         "theory_tools": [{"concept_id": x, "name": name(x), "co_papers": n} for x, n in theories],
