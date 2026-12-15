@@ -108,9 +108,11 @@ VAGUE_NOUN_MODIFIERS = {"object", "objects", "everyday", "daily", "downstream", 
 # Evaluative or property words that turn a generic head into a symptom, not a research problem
 # ("limited generalization", "inefficient exploration", "covariate shift", "data scarcity", "direct control",
 # "high-dimensional control", "precise grasping"). Found by reviewing the top-200 dexterous-hand topics.
+# Kept narrow on purpose: "pattern recognition" (sEMG), "zero-shot generalization", "data synthesis",
+# "three-dimensional reconstruction" and the "RAPID hand" are real names; the few vague phrases that share
+# those words are listed in BLOCKED_KEYS instead.
 PROPERTY_MODIFIERS = {"limited", "limiting", "limit", "poor", "insufficient", "inefficient", "inadequate", "lack",
-                      "lacking", "reduced", "direct", "dimensional", "rapid", "zero", "shot", "covariate",
-                      "precise", "pattern", "data"}
+                      "lacking", "reduced", "direct", "covariate", "precise"}
 
 # "<X> control" is a control *method* when X names a control law ("model predictive control", "impedance
 # control"); otherwise ("prosthetic hand control") it is a problem.
@@ -154,7 +156,9 @@ NON_ML_LOSS = {"limb", "upper-limb", "upper", "lower", "lower-limb", "hand", "fi
                "friction", "grip", "information", "blood", "bone", "muscle", "tissue", "amputation"}
 # Canonical keys that the head rules mistype (clinical / generic wording).
 BLOCKED_KEYS = {"healthy control", "healthy subject", "limb loss", "upper limb loss", "control group",
-                "state of art", "art", "proof of concept"}
+                "state of art", "art", "proof of concept",
+                # vague symptoms whose words are fine elsewhere (see PROPERTY_MODIFIERS)
+                "data scarcity", "data bottleneck", "high dimensional control", "high dimensional robotic control"}
 
 
 _ADJ_SUFFIXES = ("ous", "al", "ic", "ive", "ary", "ful", "less", "able", "ible", "ar", "ed", "ent", "ant")
